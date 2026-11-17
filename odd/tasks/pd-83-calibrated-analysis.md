@@ -26,7 +26,8 @@ Implement the smallest deterministic, in-memory analysis pipeline that produces 
 - [x] Retain the bounded synchronous DFT already present at the task baseline; harden its invalid-result reset contract.
 - [x] Add known-tone, channel-selection, input-immutability, and invalid-request safety tests.
 - [x] Run Debug/Release build and CTest plus harness checks.
-- [ ] Commit and update Jira PD-83.
+- [x] Commit the implementation as `12fc9f0` (`fix(engine): preserve analysis metadata on invalid requests`).
+- [ ] Update Jira PD-83; blocked by unverifiable prerequisite evidence as recorded below.
 
 ## Verification
 - `cmake -S . -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES=arm64`
@@ -42,6 +43,8 @@ Implement the smallest deterministic, in-memory analysis pipeline that produces 
 - Route: delegated direct implementation. The task requires coordinated API, engine, and smoke-test changes with repository exploration and strict TDD.
 - TDD: strict; RED → GREEN → REFACTOR. Source: repository `AGENTS.md` and this task contract.
 - Authorized implementation files: the three files listed under Scope; no UI, decoder, worker, persistence, or source-file I/O.
-- Status: implementation and verification complete; commit and Jira update remain.
+- Status: implementation, verification, and work-unit commit complete; Jira remains `Por hacer` pending prerequisite evidence confirmation.
 - Evidence: writer observed RED before the fix and GREEN afterward; Debug and Release builds succeeded; CTest passed 5/5 in both configurations; harness unit tests passed 16/16; `Harness/run_checks.py --config Debug` passed; parent spot-check `ctest --test-dir build -C Debug --output-on-failure` passed 5/5; `git diff --check` passed.
 - Risk: medium (`executable_change`); review assessment says `under_budget`. Receipt-driven development is globally off, so no review lifecycle was started.
+- Jira gate: PD-27 is `Listo`, but PD-27, PD-81, and PD-82 have no comments or attached evidence establishing that PD-27's acceptance evidence was reviewed/accepted. The task prompt requires that confirmation before work proceeds; PD-83 was not transitioned and no Jira comment was posted.
+- Preserved state: pre-existing untracked `.atl/` was not staged or modified.
