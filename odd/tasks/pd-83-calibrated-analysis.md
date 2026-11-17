@@ -22,10 +22,10 @@ Implement the smallest deterministic, in-memory analysis pipeline that produces 
 - Existing API smoke coverage remains green in Debug and Release.
 
 ## Checklist
-- [ ] Define analysis request/output ABI and calibration contract.
-- [ ] Implement bounded synchronous DFT pipeline.
-- [ ] Add known-tone and safety tests.
-- [ ] Run Debug/Release build and CTest plus harness checks.
+- [x] Define analysis request/output ABI and calibration contract.
+- [x] Retain the bounded synchronous DFT already present at the task baseline; harden its invalid-result reset contract.
+- [x] Add known-tone, channel-selection, input-immutability, and invalid-request safety tests.
+- [x] Run Debug/Release build and CTest plus harness checks.
 - [ ] Commit and update Jira PD-83.
 
 ## Verification
@@ -37,3 +37,11 @@ Implement the smallest deterministic, in-memory analysis pipeline that produces 
 - `python3 -m unittest discover -s Tests/Harness -p 'test_*.py'`
 - `python3 Harness/run_checks.py --config Debug`
 - `git diff --check`
+
+## Execution tracking
+- Route: delegated direct implementation. The task requires coordinated API, engine, and smoke-test changes with repository exploration and strict TDD.
+- TDD: strict; RED → GREEN → REFACTOR. Source: repository `AGENTS.md` and this task contract.
+- Authorized implementation files: the three files listed under Scope; no UI, decoder, worker, persistence, or source-file I/O.
+- Status: implementation and verification complete; commit and Jira update remain.
+- Evidence: writer observed RED before the fix and GREEN afterward; Debug and Release builds succeeded; CTest passed 5/5 in both configurations; harness unit tests passed 16/16; `Harness/run_checks.py --config Debug` passed; parent spot-check `ctest --test-dir build -C Debug --output-on-failure` passed 5/5; `git diff --check` passed.
+- Risk: medium (`executable_change`); review assessment says `under_budget`. Receipt-driven development is globally off, so no review lifecycle was started.

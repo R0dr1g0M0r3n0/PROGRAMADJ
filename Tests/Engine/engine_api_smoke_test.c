@@ -15,6 +15,70 @@ static int check_condition(int condition, const char* description) {
     return 1;
 }
 
+static int check_invalid_analysis_is_atomic(
+    const AudioForgeAnalysisRequest* request,
+    AudioForgeAnalysisResult* result,
+    float* magnitudes,
+    size_t magnitude_count,
+    uint64_t* frame_starts,
+    size_t frame_count,
+    float* frequencies,
+    size_t frequency_count,
+    const float* input_samples,
+    size_t input_sample_count,
+    const char* description) {
+    float magnitudes_before[21];
+    uint64_t frame_starts_before[3];
+    float frequencies_before[5];
+    float input_before[32];
+    if (magnitude_count > sizeof(magnitudes_before) / sizeof(magnitudes_before[0]) ||
+        frame_count > sizeof(frame_starts_before) / sizeof(frame_starts_before[0]) ||
+        frequency_count > sizeof(frequencies_before) / sizeof(frequencies_before[0]) ||
+        input_sample_count > sizeof(input_before) / sizeof(input_before[0])) {
+        return check_condition(0, "analysis atomicity fixture fits its guards");
+    }
+
+    memcpy(magnitudes_before, magnitudes, magnitude_count * sizeof(float));
+    memcpy(frame_starts_before, frame_starts, frame_count * sizeof(uint64_t));
+    memcpy(frequencies_before, frequencies, frequency_count * sizeof(float));
+    memcpy(input_before, input_samples, input_sample_count * sizeof(float));
+
+    result->struct_size = (uint32_t)sizeof(*result);
+    result->api_version.major = 91;
+    result->api_version.minor = 92;
+    result->api_version.patch = 93;
+    result->status = AUDIOFORGE_STATUS_UNSUPPORTED;
+    result->reserved = 0xa5a5a5a5u;
+    result->frame_count = 101;
+    result->bin_count = 102;
+    result->magnitudes_written = 103;
+
+    const AudioForgeStatus status =
+        audioforge_engine_analyze(request, result);
+    return check_condition(status == AUDIOFORGE_STATUS_INVALID_ARGUMENT,
+                           description) &&
+           check_condition(result->struct_size == sizeof(*result) &&
+                               result->api_version.major == 91 &&
+                               result->api_version.minor == 92 &&
+                               result->api_version.patch == 93 &&
+                               result->reserved == 0xa5a5a5a5u,
+                           "invalid analysis preserves non-reset result metadata") &&
+           check_condition(result->status == AUDIOFORGE_STATUS_INVALID_ARGUMENT &&
+                               result->frame_count == 0 && result->bin_count == 0 &&
+                               result->magnitudes_written == 0,
+                           "invalid analysis resets only status and result counts") &&
+           check_condition(memcmp(magnitudes, magnitudes_before,
+                                 magnitude_count * sizeof(float)) == 0 &&
+                               memcmp(frame_starts, frame_starts_before,
+                                      frame_count * sizeof(uint64_t)) == 0 &&
+                               memcmp(frequencies, frequencies_before,
+                                      frequency_count * sizeof(float)) == 0,
+                           "invalid analysis preserves all output arrays") &&
+           check_condition(memcmp(input_samples, input_before,
+                                 input_sample_count * sizeof(float)) == 0,
+                           "invalid analysis preserves borrowed input bytes");
+}
+
 int main(void) {
     const AudioForgeVersion version = audioforge_engine_get_version();
     if (!check_condition(version.major == AUDIOFORGE_API_VERSION_MAJOR,
@@ -279,7 +343,7 @@ int main(void) {
     for (size_t frame = 0; frame < 16; ++frame) {
         const float sample = tone_period[frame % 8];
         tone_samples[frame * 2] = sample;
-        tone_samples[frame * 2 + 1] = -sample;
+        tone_samples[frame * 2 + 1] = 0.0f;
     }
     memcpy(original_tone_samples, tone_samples, sizeof(tone_samples));
     AudioForgeAudioBuffer tone = AUDIOFORGE_AUDIO_BUFFER_INIT;
@@ -319,7 +383,14 @@ int main(void) {
                          "calibrated analysis accepts valid DFT settings") ||
         !check_condition(analysis_result.status == AUDIOFORGE_STATUS_OK &&
                              analysis_result.frame_count == 3 &&
-                             analysis_result.bin_count == 5,
+                             analysis_result.bin_count == 5 &&
+                             analysis_result.api_version.major ==
+                                 AUDIOFORGE_API_VERSION_MAJOR &&
+                             analysis_result.api_version.minor ==
+                                 AUDIOFORGE_API_VERSION_MINOR &&
+                             analysis_result.api_version.patch ==
+                                 AUDIOFORGE_API_VERSION_PATCH &&
+                             analysis_result.reserved == 0,
                          "analysis reports complete frame and bin counts") ||
         !check_condition(frame_starts[0] == 0 && frame_starts[1] == 4 &&
                              frame_starts[2] == 8,
@@ -330,54 +401,108 @@ int main(void) {
                          "analysis reports calibrated DFT bin frequencies") ||
         !check_condition(magnitudes[1] > 0.49f && magnitudes[1] < 0.51f,
                          "one-kilohertz tone appears in the expected normalized bin") ||
+        !check_condition(magnitudes[6] > 0.49f && magnitudes[6] < 0.51f &&
+                             magnitudes[11] > 0.49f,
+                         "magnitudes are stored frame-major for every complete frame") ||
         !check_condition(memcmp(tone_samples, original_tone_samples,
                                 sizeof(tone_samples)) == 0,
                          "analysis preserves input samples byte-for-byte")) {
         return EXIT_FAILURE;
     }
 
-    magnitudes[0] = 17.0f;
-    analysis_request.fft_size = 7;
+    analysis_request.channel_index = 1;
     if (!check_condition(audioforge_engine_analyze(&analysis_request,
-                                                   &analysis_result) ==
-                             AUDIOFORGE_STATUS_INVALID_ARGUMENT,
-                         "analysis rejects invalid FFT settings") ||
-        !check_condition(magnitudes[0] == 17.0f,
-                         "invalid analysis leaves output samples untouched")) {
+                                                    &analysis_result) ==
+                             AUDIOFORGE_STATUS_OK,
+                         "analysis accepts a valid nonzero channel") ||
+        !check_condition(magnitudes[1] == 0.0f && magnitudes[6] == 0.0f &&
+                             magnitudes[11] == 0.0f,
+                         "analysis reads only the selected interleaved channel")) {
+        return EXIT_FAILURE;
+    }
+    analysis_request.channel_index = 0;
+    if (audioforge_engine_analyze(&analysis_request, &analysis_result) !=
+        AUDIOFORGE_STATUS_OK) {
+        return EXIT_FAILURE;
+    }
+
+    analysis_request.fft_size = 7;
+    if (!check_invalid_analysis_is_atomic(
+            &analysis_request, &analysis_result, magnitudes, 21, frame_starts, 3,
+            frequencies, 5, tone_samples, 32,
+            "analysis rejects invalid FFT settings")) {
         return EXIT_FAILURE;
     }
 
     analysis_request.fft_size = 8;
     analysis_request.hop_size = 0;
-    if (!check_condition(audioforge_engine_analyze(&analysis_request,
-                                                   &analysis_result) ==
-                             AUDIOFORGE_STATUS_INVALID_ARGUMENT,
-                         "analysis rejects a zero hop size") ||
-        !check_condition(magnitudes[0] == 17.0f,
-                         "invalid hop leaves output samples untouched")) {
+    if (!check_invalid_analysis_is_atomic(
+            &analysis_request, &analysis_result, magnitudes, 21, frame_starts, 3,
+            frequencies, 5, tone_samples, 32,
+            "analysis rejects a zero hop size")) {
         return EXIT_FAILURE;
     }
     analysis_request.hop_size = 4;
     analysis_request.channel_index = 2;
-    if (!check_condition(audioforge_engine_analyze(&analysis_request,
-                                                   &analysis_result) ==
-                             AUDIOFORGE_STATUS_INVALID_ARGUMENT,
-                         "analysis rejects an out-of-range channel") ||
-        !check_condition(magnitudes[0] == 17.0f,
-                         "invalid channel leaves output samples untouched")) {
+    if (!check_invalid_analysis_is_atomic(
+            &analysis_request, &analysis_result, magnitudes, 21, frame_starts, 3,
+            frequencies, 5, tone_samples, 32,
+            "analysis rejects an out-of-range channel")) {
         return EXIT_FAILURE;
     }
     analysis_request.channel_index = 0;
     analysis_request.magnitude_capacity = 14;
-    if (!check_condition(audioforge_engine_analyze(&analysis_request,
-                                                   &analysis_result) ==
-                             AUDIOFORGE_STATUS_INVALID_ARGUMENT,
-                         "analysis rejects insufficient output capacity") ||
-        !check_condition(magnitudes[0] == 17.0f,
-                         "insufficient capacity leaves output samples untouched")) {
+    if (!check_invalid_analysis_is_atomic(
+            &analysis_request, &analysis_result, magnitudes, 21, frame_starts, 3,
+            frequencies, 5, tone_samples, 32,
+            "analysis rejects insufficient output capacity")) {
         return EXIT_FAILURE;
     }
     analysis_request.magnitude_capacity = 21;
+    analysis_request.frame_start_capacity = 2;
+    if (!check_invalid_analysis_is_atomic(
+            &analysis_request, &analysis_result, magnitudes, 21, frame_starts, 3,
+            frequencies, 5, tone_samples, 32,
+            "analysis rejects insufficient frame-coordinate capacity")) {
+        return EXIT_FAILURE;
+    }
+    analysis_request.frame_start_capacity = 3;
+    analysis_request.frequency_capacity = 4;
+    if (!check_invalid_analysis_is_atomic(
+            &analysis_request, &analysis_result, magnitudes, 21, frame_starts, 3,
+            frequencies, 5, tone_samples, 32,
+            "analysis rejects insufficient frequency capacity")) {
+        return EXIT_FAILURE;
+    }
+    analysis_request.frequency_capacity = 5;
+
+    analysis_request.fft_size = AUDIOFORGE_ANALYSIS_MAX_FFT_SIZE * 2u;
+    if (!check_invalid_analysis_is_atomic(
+            &analysis_request, &analysis_result, magnitudes, 21, frame_starts, 3,
+            frequencies, 5, tone_samples, 32,
+            "analysis rejects FFT sizes above the configured bound")) {
+        return EXIT_FAILURE;
+    }
+    analysis_request.fft_size = 1024;
+    analysis_request.hop_size = 1;
+    tone.frame_count = 1025;
+    if (!check_invalid_analysis_is_atomic(
+            &analysis_request, &analysis_result, magnitudes, 21, frame_starts, 3,
+            frequencies, 5, tone_samples, 32,
+            "analysis rejects work exceeding the DFT operation bound")) {
+        return EXIT_FAILURE;
+    }
+    tone.frame_count = UINT64_MAX;
+    if (!check_invalid_analysis_is_atomic(
+            &analysis_request, &analysis_result, magnitudes, 21, frame_starts, 3,
+            frequencies, 5, tone_samples, 32,
+            "analysis rejects overflowing input sample dimensions")) {
+        return EXIT_FAILURE;
+    }
+    tone.frame_count = 16;
+    analysis_request.fft_size = 8;
+    analysis_request.hop_size = 4;
+
     analysis_request.output_magnitudes = tone_samples;
     if (!check_condition(audioforge_engine_analyze(&analysis_request,
                                                    &analysis_result) ==

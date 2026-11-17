@@ -233,8 +233,11 @@ typedef struct AudioForgeAnalysisResult {
  * bins 0..floor(fft_size/2). Frame starts are input-frame coordinates at
  * frame_index * hop_size. All output arrays are caller-owned, writable, and
  * must not overlap one another or the input sample storage. Invalid requests
- * leave output arrays untouched; a valid result record is reset to an error
- * status and zero counts before validation completes. No allocation occurs. */
+ * leave output arrays untouched. For a full-sized result record, each call
+ * resets only status and the three count fields before request validation;
+ * failures preserve struct_size, api_version, and reserved. Success sets
+ * api_version to the current version and reserved to zero. No allocation
+ * occurs. */
 AudioForgeStatus audioforge_engine_analyze(
     const AudioForgeAnalysisRequest* request,
     AudioForgeAnalysisResult* result);

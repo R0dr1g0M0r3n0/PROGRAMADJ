@@ -91,11 +91,10 @@ void clear_output(const AudioForgeProcessRequest* request) {
 
 void reset_analysis_result(AudioForgeAnalysisResult* result,
                            AudioForgeStatus status) {
-    const uint32_t declared_size = result->struct_size;
-    std::memset(result, 0, sizeof(*result));
-    result->struct_size = declared_size;
-    result->api_version = AudioForgeVersion AUDIOFORGE_API_VERSION_INIT;
     result->status = status;
+    result->frame_count = 0;
+    result->bin_count = 0;
+    result->magnitudes_written = 0;
 }
 
 bool is_power_of_two(uint32_t value) {
@@ -242,6 +241,8 @@ extern "C" AudioForgeStatus audioforge_engine_analyze(
         }
     }
 
+    result->api_version = AudioForgeVersion AUDIOFORGE_API_VERSION_INIT;
+    result->reserved = 0;
     result->status = AUDIOFORGE_STATUS_OK;
     result->frame_count = frame_count;
     result->bin_count = bin_count;
