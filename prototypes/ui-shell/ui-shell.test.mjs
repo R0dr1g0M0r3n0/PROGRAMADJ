@@ -139,3 +139,84 @@ test('a canceled stroke leaves no edits or anchor to connect to the next stroke'
   editor.commit();
   assert.deepEqual(plain(editor.values), [0, 0, 0, -30]);
 });
+
+function renderWorkspace(route) {
+  const nodes = new Map();
+  function node(selector) {
+    if (!nodes.has(selector)) {
+      const events = new Map();
+      nodes.set(selector, {
+        innerHTML: '', textContent: '',
+        classList: { toggle() {} },
+        style: { setProperty() {} },
+        setAttribute() {},
+        focus() {},
+        addEventListener: (type, handler) => events.set(type, handler),
+        fire: (type, event) => events.get(type)?.(event),
+        querySelector: node,
+        querySelectorAll: () => [],
+      });
+    }
+    return nodes.get(selector);
+  }
+  runInNewContext(fixture('app.js'), {
+    CrossMusicDemo: model,
+    document: { querySelector: node, querySelectorAll: () => [] },
+    location: { hash: `#${route}` },
+    window: { addEventListener() {} },
+  });
+  return { html: node('main').innerHTML, node };
+}
+
+test('each workspace uses the shared header to identify its own collection, track, or source fixture', () => {
+  const sources = {
+    library: 'Night Transit Session',
+    'dj-preparation': 'Night Transit',
+    restoration: 'Vinyl Transfer',
+    warp: 'Night Transit Arrangement',
+    'sample-repair': 'Synthetic Impulse',
+    analysis: 'Master Comparison',
+  };
+  for (const [route, source] of Object.entries(sources)) {
+    const { html: rendered } = renderWorkspace(route);
+    const header = rendered.match(/<header class="page-head">[\s\S]*?<\/header>/)?.[0] ?? '';
+    assert.match(header, new RegExp(`<h1 id="${route}" tabindex="-1">`));
+    assert.match(header, /class="workspace-source"/, `Expected shared source identity in ${route}`);
+    assert.match(header, new RegExp(`>${source}<`), `Expected the actual fixture in ${route}`);
+  }
+});
+
+test('the Library provides a labelled playlist browser and a read-only listening order', () => {
+  const { html: rendered, node } = renderWorkspace('library');
+  assert.match(rendered, /role="group" aria-label="Playlists"/, 'Expected a labelled playlist browser');
+  assert.match(rendered, /<button[^>]+data-playlist="all"[^>]+aria-pressed="true"/);
+  assert.match(rendered, /<h2>Listening desk<\/h2>/);
+  assert.match(node('#library-detail').innerHTML, /Night Transit/);
+
+  node('#playlist-filters').fire('click', {
+    target: { closest: () => ({ dataset: { playlist: 'opening' } }) },
+  });
+  const rows = node('#track-rows').innerHTML;
+  assert.match(rows, /Night Transit[\s\S]*Low Current[\s\S]*After the Signal/);
+  assert.doesNotMatch(rows, /Glass Recall/);
+  const order = node('#library-order').innerHTML;
+  assert.match(order, /<ol[\s\S]*Low Current[\s\S]*After the Signal[\s\S]*<\/ol>/);
+  assert.match(order, /no playback/i);
+  assert.doesNotMatch(order, /<(?:button|a|audio)\b/);
+
+  node('#track-rows').fire('click', {
+    target: { closest: () => ({ dataset: { track: '1' } }) },
+  });
+  assert.match(node('#library-detail').innerHTML, /Low Current/);
+  assert.match(node('#library-order').innerHTML, /After the Signal/);
+  assert.doesNotMatch(node('#library-order').innerHTML, /Low Current/);
+});
+
+test('the browser visual language reuses source, row, state, and reflow styles', () => {
+  const css = fixture('studio.css');
+  assert.match(css, /\.workspace-source\s*\{[^}]*display:\s*flex/, 'Expected a shared source identity layout');
+  assert.match(css, /\.track-choice\s*\{[^}]*display:\s*flex/, 'Track rows should align artwork and metadata side by side');
+  assert.match(css, /\.playlist-choice\[aria-pressed="true"\]/, 'The selected playlist needs a visible state');
+  assert.match(css, /@media\s*\(max-width:[^)]+\)\s*\{[\s\S]*?\.workspace-source\s*\{[^}]*flex-wrap:\s*wrap/,
+    'Source identity has to reflow on narrow screens');
+});

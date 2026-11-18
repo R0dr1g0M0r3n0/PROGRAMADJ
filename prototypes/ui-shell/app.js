@@ -32,11 +32,16 @@
   });
 
   const tracks = [
-    { title: 'Night Transit', artist: 'Mara Vale', key: '8A', bpm: 128, duration: 228, type: 'Deep House', seed: 3 },
-    { title: 'Low Current', artist: 'Static Palm', key: '9A', bpm: 124, duration: 252, type: 'Dub Techno', seed: 12 },
-    { title: 'Glass Recall', artist: 'Fallow System', key: '7A', bpm: 132, duration: 216, type: 'Breaks', seed: 22 },
-    { title: 'After the Signal', artist: 'Mara Vale', key: '8B', bpm: 126, duration: 244, type: 'Deep House', seed: 31 },
-    { title: 'Silver Boundary', artist: 'Inland Relay', key: '6A', bpm: 130, duration: 232, type: 'Techno', seed: 42 },
+    { title: 'Night Transit', artist: 'Mara Vale', key: '8A', bpm: 128, duration: 228, type: 'Deep House', seed: 3, hue: 170 },
+    { title: 'Low Current', artist: 'Static Palm', key: '9A', bpm: 124, duration: 252, type: 'Dub Techno', seed: 12, hue: 217 },
+    { title: 'Glass Recall', artist: 'Fallow System', key: '7A', bpm: 132, duration: 216, type: 'Breaks', seed: 22, hue: 37 },
+    { title: 'After the Signal', artist: 'Mara Vale', key: '8B', bpm: 126, duration: 244, type: 'Deep House', seed: 31, hue: 281 },
+    { title: 'Silver Boundary', artist: 'Inland Relay', key: '6A', bpm: 130, duration: 232, type: 'Techno', seed: 42, hue: 343 },
+  ];
+  const playlists = [
+    { id: 'all', name: 'All tracks', items: tracks },
+    { id: 'opening', name: 'Opening set', items: [tracks[0], tracks[1], tracks[3]] },
+    { id: 'late', name: 'Late session', items: [tracks[2], tracks[0], tracks[4]] },
   ];
   let trackIndex = 0;
   const track = () => tracks[trackIndex];
@@ -67,7 +72,7 @@
   ];
 
   const dj = { time: 67.5, zoom: 1, view: { start: 0, end: 228 }, cue: -1, loop: null, grid: true, running: false, frame: null };
-  const library = { query: '', genre: '' };
+  const library = { query: '', genre: '', playlist: playlists[0] };
   const restore = { issue: 0, preview: false, reviewed: new Set() };
   const arrangement = { clip: 1, marker: 1, offsets: clips.map(({ points }) => points.map(() => 0)) };
   const sample = { index: 8, editor: samples.createEditor([-4, 8, 25, 37, 31, 16, -11, -35, 86, -47, -30, -1, 20, 33, 29, 12, -8]) };
@@ -90,11 +95,23 @@
     return `<header class="panel-head"><h2>${title}</h2>${note ? `<span>${note}</span>` : ''}</header>`;
   }
 
-  function page(id, number, title, description, badge) {
+  function recordArt(item) {
+    return `<span class="record-art" style="--record-hue:${item.hue}" aria-hidden="true"></span>`;
+  }
+
+  function page(id, title, description, { label, name, detail, item, specs = [] }) {
     return `<header class="page-head">
-      <div><p class="eyebrow">Workspace <span>/</span> ${number}</p>
-      <h1 id="${id}" tabindex="-1">${title}</h1><p class="intro">${description}</p></div>
-      <span class="page-badge">${icon(id)} ${badge}</span>
+      <div class="page-title">
+        <h1 id="${id}" tabindex="-1">${title}</h1><p class="intro">${description}</p>
+      </div>
+      <div class="workspace-source">
+        ${item ? recordArt(item) : `<span class="source-icon">${icon(id)}</span>`}
+        <div class="source-identity">
+          <span class="eyebrow">${label}</span><strong>${name}</strong><span>${detail}</span>
+        </div>
+        ${specs.length ? `<dl class="source-specs">${specs.map(([term, value]) =>
+          `<div><dt>${term}</dt><dd>${value}</dd></div>`).join('')}</dl>` : ''}
+      </div>
     </header>`;
   }
 
@@ -123,16 +140,10 @@
 
   function djPage() {
     const item = track();
-    return `${page('dj-preparation', '02', 'DJ Preparation', 'Set cue points, check phrasing, and rehearse a mix on the beat grid.', 'Deck workspace')}
-      <section class="track-strip" aria-label="Current track">
-        <div class="record-art" aria-hidden="true"><span></span></div>
-        <div class="track-id"><span class="eyebrow">Loaded track</span><h2>${item.title}</h2><div>${item.artist} <span class="dot-sep">·</span> ${item.type}</div></div>
-        <dl class="track-specs">
-          <div><dt>Tempo</dt><dd>${item.bpm.toFixed(2)} <small>BPM</small></dd></div>
-          <div><dt>Key</dt><dd><span class="key-value">${item.key}</span></dd></div>
-          <div><dt>Length</dt><dd>${time(item.duration)}</dd></div>
-        </dl>
-      </section>
+    return `${page('dj-preparation', 'DJ Preparation', 'Set cue points, check phrasing, and rehearse a mix on the beat grid.', {
+      label: 'Loaded track', name: item.title, detail: `${item.artist} · ${item.type}`, item,
+      specs: [['Tempo', `${item.bpm.toFixed(2)} BPM`], ['Key', item.key], ['Length', time(item.duration)]],
+    })}
       <div class="work-grid">
         <section class="panel deck" aria-labelledby="deck-title">
           <header class="panel-head deck-head"><div><h2 id="deck-title">Waveform</h2><span>Frequency view</span></div>
@@ -333,10 +344,19 @@
   }
 
   function libraryPage() {
-    return `${page('library', '01', 'Library', 'Browse the synthetic collection and choose a track for the preparation deck.', 'Collection browser')}
-      <div class="work-grid">
+    return `${page('library', 'Library', 'Browse playlists and choose a track for DJ Preparation.', {
+      label: 'Demo collection', name: 'Night Transit Session', detail: `${tracks.length} tracks · ${playlists.length - 1} playlists`,
+    })}
+      <div class="work-grid library-grid">
         <section class="panel library-panel" aria-label="Track collection">
-          ${panel('Track collection', 'Night Transit Session')}
+          <header class="panel-head"><h2 id="collection-title">Track collection</h2><span>Demo tracks</span></header>
+          <div id="playlist-filters" class="playlist-shelf" role="group" aria-label="Playlists">
+            <span class="eyebrow" aria-hidden="true">Playlists</span>
+            <div class="inline-controls">${playlists.map(({ id, name, items }) => `
+              <button type="button" class="playlist-choice" data-playlist="${id}" aria-pressed="${library.playlist.id === id}">
+                ${name} <span aria-hidden="true">${items.length}</span>
+              </button>`).join('')}</div>
+          </div>
           <div class="filter-bar">
             <label class="filter-field" for="track-search"><span>Search tracks</span><span class="search-input">${icon('search')}<input id="track-search" type="search" placeholder="Title, artist, or key"></span></label>
             <label class="filter-field" for="genre-filter"><span>Genre</span><select id="genre-filter">
@@ -349,10 +369,11 @@
           </table></div>
           <p id="library-count" role="status" class="panel-note"></p>
         </section>
-        <section class="panel collection-inspector" aria-label="Selected track">
-          ${panel('Selected track')}
+        <section class="panel collection-inspector" aria-label="Listening desk">
+          ${panel('Listening desk', 'Selected track')}
           <div id="library-detail" class="inside"></div>
           <div class="panel-actions"><button id="open-deck" class="control primary">Open in DJ Preparation ${icon('arrow')}</button></div>
+          <div id="library-order" class="listening-order inside"></div>
         </section>
       </div>`;
   }
@@ -370,36 +391,69 @@
     genre.value = library.genre;
 
     function drawTracks() {
-      const matches = filterTracks(tracks, library.query).filter((item) => !library.genre || item.type === library.genre);
+      const { items, name } = library.playlist;
+      const matches = filterTracks(items, library.query).filter((item) => !library.genre || item.type === library.genre);
+      $('#collection-title').textContent = name;
       $('#track-rows').innerHTML = matches.length ? matches.map((item) => {
         const index = tracks.indexOf(item);
         return `<tr class="${index === trackIndex ? 'selected' : ''}"><td>
-          <button class="track-choice" data-track="${index}" aria-pressed="${index === trackIndex}">${item.title}<small>${item.artist}</small></button>
-          </td><td>${item.bpm}</td><td>${item.key}</td><td>${time(item.duration)}</td></tr>`;
+          <button class="track-choice" data-track="${index}" aria-pressed="${index === trackIndex}">
+            ${recordArt(item)}<span><strong>${item.title}</strong><small>${item.artist} · ${item.type}</small></span>
+          </button>
+          </td><td>${item.bpm}</td><td><span class="key-value">${item.key}</span></td><td>${time(item.duration)}</td></tr>`;
       }).join('') : '<tr><td colspan="4" class="empty">No matching tracks. Clear the search or choose another genre.</td></tr>';
-      $('#library-count').textContent = `${matches.length} of ${tracks.length} demo tracks`;
+      $('#library-count').textContent = `${matches.length} of ${items.length} tracks · ${name}`;
+    }
+
+    function drawListeningDesk() {
       const item = track();
-      $('#library-detail').innerHTML = `<div class="record-art large" aria-hidden="true"><span></span></div>
-        <h3>${item.title}</h3><p>${item.artist} · ${item.type}</p>
+      $('#library-detail').innerHTML = `<div class="listening-track">${recordArt(item)}
+        <div><h3>${item.title}</h3><p>${item.artist} · ${item.type}</p></div></div>
         <div class="thumbnail-wave">${waveform({ seed: item.seed, size: 210 })}</div>
         <dl class="data-lines"><div><dt>Tempo</dt><dd>${item.bpm} BPM</dd></div>
         <div><dt>Key</dt><dd>${item.key}</dd></div><div><dt>Length</dt><dd>${time(item.duration)}</dd></div></dl>`;
+
+      const { id, items, name } = library.playlist;
+      const position = items.indexOf(item);
+      const next = position < 0 ? [] : items.slice(position + 1, position + 3);
+      $('#library-order').innerHTML = `<div><h3>${id === 'all' ? 'Next in collection' : 'Next in playlist'}</h3>
+        <p class="order-note">Order preview · no playback</p></div>
+        ${next.length ? `<ol>${next.map((entry) => `
+          <li><div class="order-entry">
+            <span><strong>${entry.title}</strong><small>${entry.artist}</small></span>
+            <time datetime="PT${entry.duration}S">${time(entry.duration)}</time>
+          </div></li>`).join('')}</ol>` :
+          `<p>${position < 0 ? `The selected track is not in ${name}.` : 'No tracks follow this selection.'}</p>`}`;
     }
     search.addEventListener('input', () => { library.query = search.value; drawTracks(); });
     genre.addEventListener('change', () => { library.genre = genre.value; drawTracks(); });
+    $('#playlist-filters').addEventListener('click', (event) => {
+      const nextId = event.target.closest('[data-playlist]')?.dataset.playlist;
+      const nextPlaylist = playlists.find(({ id }) => id === nextId);
+      if (!nextPlaylist || nextPlaylist === library.playlist) return;
+      library.playlist = nextPlaylist;
+      $$('[data-playlist]').forEach((choice) => choice.setAttribute('aria-pressed', choice.dataset.playlist === nextId));
+      drawTracks();
+      drawListeningDesk();
+    });
     $('#track-rows').addEventListener('click', (event) => {
       const button = event.target.closest('[data-track]');
       if (!button) return;
       selectTrack(Number(button.dataset.track));
       drawTracks();
+      drawListeningDesk();
       $(`[data-track="${trackIndex}"]`).focus();
     });
     $('#open-deck').addEventListener('click', () => { location.hash = 'dj-preparation'; });
     drawTracks();
+    drawListeningDesk();
   }
 
   function restorationPage() {
-    return `${page('restoration', '03', 'Restoration', 'Inspect marked events and compare two synthetic views of a vinyl transfer.', 'Issue review')}
+    return `${page('restoration', 'Restoration', 'Inspect marked events and compare two synthetic views of a vinyl transfer.', {
+      label: 'Review source', name: 'Vinyl Transfer', detail: 'Demo take · 40-second excerpt',
+      specs: [['Marked events', zero(issues.length)]],
+    })}
       <div class="work-grid">
         <section class="panel" aria-label="Restoration preview">
           ${panel('Vinyl transfer · Demo take', '40 s excerpt')}
@@ -448,7 +502,10 @@
   }
 
   function warpPage() {
-    return `${page('warp', '04', 'Warp', 'Select a clip in the arrangement, then inspect and nudge its beat anchors.', 'Arrangement editor')}
+    return `${page('warp', 'Warp', 'Select a clip in the arrangement, then inspect and nudge its beat anchors.', {
+      label: 'Demo session', name: 'Night Transit Arrangement', detail: `${clips.length} clip lanes`,
+      specs: [['Tempo', '128 BPM'], ['Meter', '4 / 4']],
+    })}
       <section class="panel arrangement" aria-label="Arrangement">
         ${panel('Arrangement', '128 BPM · 4 / 4')}
         <div class="arrangement-axis"><span></span><div><span>1.1</span><span>5.1</span><span>9.1</span><span>13.1</span><span>17.1</span></div></div>
@@ -532,7 +589,10 @@
   }
 
   function samplePage() {
-    return `${page('sample-repair', '05', 'Sample Repair', 'Redraw individual points in a short synthetic waveform excerpt.', 'Pencil editor')}
+    return `${page('sample-repair', 'Sample Repair', 'Redraw individual points in a short synthetic waveform excerpt.', {
+      label: 'Pencil source', name: 'Synthetic Impulse', detail: 'Normalized amplitude',
+      specs: [['Samples', sample.editor.values.length]],
+    })}
       <div class="work-grid">
         <section class="panel" aria-label="Sample waveform">
           ${panel('Sample waveform', '17 samples · extreme zoom')}
@@ -645,7 +705,10 @@
   }
 
   function analysisPage() {
-    return `${page('analysis', '06', 'Analysis', 'Compare fixed loudness readings and a spectrum profile across two demo versions.', 'Metering bench')}
+    return `${page('analysis', 'Analysis', 'Compare fixed loudness readings and a spectrum profile across two demo versions.', {
+      label: 'Analysis fixture', name: 'Master Comparison', detail: 'Fixed loudness and spectrum data',
+      specs: [['Versions', zero(versions.length)]],
+    })}
       <div class="work-grid">
         <section class="panel" aria-label="Spectrum profile">
           ${panel('Spectrum profile', 'Static fixture')}
