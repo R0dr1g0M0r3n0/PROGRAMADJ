@@ -10,7 +10,26 @@ typedef NS_ENUM(NSInteger, AudioForgeBridgeErrorCode) {
     AudioForgeBridgeErrorCodeUnsupportedProcessing = 3,
     AudioForgeBridgeErrorCodeInvalidCancellationToken = 4,
     AudioForgeBridgeErrorCodeInvalidTimeTransform = 5,
+    AudioForgeBridgeErrorCodeAnalysisFailed = 6,
 };
+
+@interface AudioForgeBridgeAnalysis : NSObject
+
+@property(nonatomic, copy, readonly) NSArray<NSNumber *> *frameStarts;
+@property(nonatomic, copy, readonly) NSArray<NSNumber *> *frequenciesHz;
+@property(nonatomic, copy, readonly) NSArray<NSNumber *> *magnitudes;
+@property(nonatomic, copy, readonly) NSArray<NSNumber *> *waveformPeaks;
+@property(nonatomic, copy, readonly) NSArray<NSNumber *> *waveformTimesSeconds;
+@property(nonatomic, readonly) uint64_t sourceFrameCount;
+@property(nonatomic, readonly) uint32_t sampleRate;
+@property(nonatomic, readonly) uint32_t fftSize;
+@property(nonatomic, readonly) uint32_t hopSize;
+@property(nonatomic, readonly) uint32_t analysisFrameCount;
+@property(nonatomic, readonly) uint32_t binCount;
+
+- (instancetype)init NS_UNAVAILABLE;
+
+@end
 
 @interface AudioForgeBridgeCancellationToken : NSObject
 
@@ -68,6 +87,15 @@ typedef NS_ENUM(NSInteger, AudioForgeBridgeErrorCode) {
                         minor:(uint32_t)minor
                         patch:(uint32_t)patch;
 + (NSError *)errorForEngineErrorCode:(AudioForgeBridgeErrorCode)code;
++ (nullable AudioForgeBridgeAnalysis *)analyzeSamples:(NSData *)samples
+                                          frameCount:(uint64_t)frameCount
+                                         channelCount:(uint32_t)channelCount
+                                          sampleRate:(uint32_t)sampleRate
+                                         channelIndex:(uint32_t)channelIndex
+                                              fftSize:(uint32_t)fftSize
+                                              hopSize:(uint32_t)hopSize
+                                  waveformBucketCount:(uint32_t)waveformBucketCount
+                                                error:(NSError * _Nullable * _Nullable)error;
 
 @end
 

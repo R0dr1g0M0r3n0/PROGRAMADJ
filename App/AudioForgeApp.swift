@@ -1,15 +1,348 @@
+import AVFoundation
 import SwiftUI
+import UniformTypeIdentifiers
+
+private struct AnalysisPresentation: Sendable {
+    let title: String
+    let sourceFrameCount: UInt64
+    let sampleRate: UInt32
+    let fftSize: UInt32
+    let frameStarts: [Double]
+    let frequenciesHz: [Double]
+    let magnitudes: [Float]
+    let waveformPeaks: [Float]
+    let waveformTimesSeconds: [Double]
+
+    var duration: Double { Double(sourceFrameCount) / Double(sampleRate) }
+    var nyquist: Double { Double(sampleRate) / 2 }
+}
 
 @main
 struct AudioForgeApp: App {
     var body: some Scene {
         WindowGroup("Cross Music Editor") {
-            VStack(spacing: 12) {
-                Text("Cross Music Editor")
-                    .font(.title)
-                Text("Engine API \(AudioForgeBridge.engineVersion())")
-            }
-            .padding(24)
+            AnalysisWorkbench()
+                .frame(minWidth: 820, minHeight: 620)
         }
+    }
+}
+
+private struct AnalysisWorkbench: View {
+    @State private var presentation: AnalysisPresentation?
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+    @State private var selectedTime = 0.0
+    @State private var zoom = 1.0
+    @State private var importerPresented = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider().overlay(Color.white.opacity(0.08))
+            if let presentation {
+                analysisContent(presentation)
+            } else if isLoading {
+                statePanel(title: "Preparing analysis", detail: "Reading audio and calculating a bounded spectral summary.", symbol: "waveform.path")
+            } else if let errorMessage {
+                statePanel(title: "Analysis unavailable", detail: errorMessage, symbol: "exclamationmark.triangle")
+            } else {
+                statePanel(title: "No audio analyzed", detail: "Choose an audio file to inspect its waveform and calibrated spectrum.", symbol: "waveform")
+            }
+            Spacer(minLength: 0)
+            footer
+        }
+        .background(Color(red: 0.055, green: 0.071, blue: 0.09))
+        .foregroundStyle(Color.white.opacity(0.92))
+        .fileImporter(isPresented: $importerPresented, allowedContentTypes: [.audio], allowsMultipleSelection: false) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                load(url)
+            case .failure(let error):
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "waveform.path.ecg")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(Color.cyan)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("AUDIO ANALYSIS").font(.system(size: 11, weight: .bold, design: .rounded)).tracking(1.5)
+                Text(presentation?.title ?? "Cross Music Editor")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.66))
+                    .lineLimit(1)
+            }
+            Spacer()
+            Button {
+                importerPresented = true
+            } label: {
+                Label("Open audio", systemImage: "folder")
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Color(red: 0.11, green: 0.58, blue: 0.78))
+            .disabled(isLoading)
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 16)
+    }
+
+    private func analysisContent(_ data: AnalysisPresentation) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("SPECTRAL OVERVIEW")
+                        .font(.system(size: 11, weight: .bold, design: .rounded)).tracking(1.4)
+                        .foregroundStyle(.white.opacity(0.56))
+                    Text("\(String(format: "%d", Int(data.sampleRate))) Hz  ·  \(data.fftSize)-point DFT  ·  \(data.frameStarts.count) sampled windows")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.7))
+                }
+                Spacer()
+                HStack(spacing: 8) {
+                    Button { zoom = max(1, zoom / 1.5) } label: { Image(systemName: "minus.magnifyingglass") }
+                    Button { zoom = min(32, zoom * 1.5) } label: { Image(systemName: "plus.magnifyingglass") }
+                }
+                .buttonStyle(.bordered)
+                .help("Zoom the time range")
+            }
+
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    axisLabel("TIME", width: 48)
+                    VStack(spacing: 4) {
+                        waveformCanvas(data)
+                            .frame(height: 68)
+                        timeAxis(data)
+                    }
+                }
+                .frame(height: 90)
+                .padding(.bottom, 10)
+
+                HStack(spacing: 10) {
+                    frequencyAxis(data.nyquist)
+                    spectrogramCanvas(data)
+                }
+                .frame(height: 320)
+            }
+
+            HStack(spacing: 12) {
+                Text("POSITION").font(.system(size: 10, weight: .bold, design: .rounded)).tracking(1.2).foregroundStyle(.white.opacity(0.55))
+                Slider(value: $selectedTime, in: 0...max(data.duration, 0.001))
+                    .accessibilityLabel("Analysis time position")
+                Text(timeLabel(selectedTime)).font(.system(size: 11, design: .monospaced)).frame(width: 72, alignment: .trailing)
+            }
+            .tint(.cyan)
+            Text("Waveform is a peak envelope from source samples. Spectrum uses \(data.frameStarts.count) bounded DFT windows across the displayed audio.")
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.53))
+        }
+        .padding(24)
+        .onChange(of: data.duration) { _, duration in selectedTime = min(selectedTime, duration) }
+    }
+
+    private func waveformCanvas(_ data: AnalysisPresentation) -> some View {
+        Canvas { context, size in
+            let mid = size.height / 2
+            var center = Path()
+            center.move(to: CGPoint(x: 0, y: mid))
+            center.addLine(to: CGPoint(x: size.width, y: mid))
+            context.stroke(center, with: .color(.white.opacity(0.12)), lineWidth: 1)
+            guard !data.waveformPeaks.isEmpty else { return }
+            let (start, visibleDuration) = visibleRange(data)
+            var envelope = Path()
+            for (time, peak) in zip(data.waveformTimesSeconds, data.waveformPeaks) {
+                let x = (time - start) / visibleDuration * size.width
+                guard x >= 0, x <= size.width else { continue }
+                let amplitude = min(1, CGFloat(peak)) * size.height * 0.44
+                envelope.move(to: CGPoint(x: x, y: mid - amplitude))
+                envelope.addLine(to: CGPoint(x: x, y: mid + amplitude))
+            }
+            context.stroke(envelope, with: .color(Color.cyan.opacity(0.9)), lineWidth: 1)
+            drawPlayhead(in: &context, size: size, data: data, start: start, duration: visibleDuration)
+        }
+        .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityLabel("Sample-derived audio waveform")
+    }
+
+    private func spectrogramCanvas(_ data: AnalysisPresentation) -> some View {
+        Canvas { context, size in
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color.white.opacity(0.025)))
+            guard data.frameStarts.count > 0, data.frequenciesHz.count > 1 else { return }
+            let (start, visibleDuration) = visibleRange(data)
+            let maxMagnitude = max(data.magnitudes.max() ?? 0, 0.000001)
+            let columns = data.frameStarts.count
+            let rows = data.frequenciesHz.count
+            let columnWidth = max(1, size.width / CGFloat(columns))
+            let rowHeight = size.height / CGFloat(rows)
+            for column in 0..<columns {
+                let x = (data.frameStarts[column] / Double(data.sampleRate) - start) / visibleDuration * size.width
+                guard x > -columnWidth, x < size.width else { continue }
+                for row in 0..<rows {
+                    let magnitude = data.magnitudes[column * rows + row]
+                    let strength = min(1, max(0, Double(magnitude / maxMagnitude)))
+                    guard strength > 0.025 else { continue }
+                    let hue = 0.56 - strength * 0.38
+                    let color = Color(hue: hue, saturation: 0.82, brightness: 0.3 + strength * 0.7).opacity(0.18 + strength * 0.82)
+                    let rect = CGRect(x: x, y: size.height - CGFloat(row + 1) * rowHeight, width: columnWidth + 1, height: rowHeight + 1)
+                    context.fill(Path(rect), with: .color(color))
+                }
+            }
+            drawPlayhead(in: &context, size: size, data: data, start: start, duration: visibleDuration)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .accessibilityLabel("Calibrated frequency spectrum over time")
+    }
+
+    private func frequencyAxis(_ nyquist: Double) -> some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            ForEach((0...4).reversed(), id: \.self) { step in
+                Text(frequencyLabel(nyquist * Double(step) / 4))
+                    .font(.system(size: 9, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.56))
+                    .frame(maxHeight: .infinity, alignment: .top)
+            }
+        }
+        .frame(width: 48)
+        .accessibilityLabel("Frequency axis from zero to Nyquist")
+    }
+
+    private func timeAxis(_ data: AnalysisPresentation) -> some View {
+        let (start, duration) = visibleRange(data)
+        return HStack {
+            ForEach(0...4, id: \.self) { tick in
+                Text(timeLabel(start + duration * Double(tick) / 4))
+                    .font(.system(size: 9, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.5))
+                if tick < 4 { Spacer(minLength: 0) }
+            }
+        }
+        .accessibilityLabel("Time axis from \(timeLabel(start)) to \(timeLabel(start + duration))")
+    }
+
+    private func statePanel(title: String, detail: String, symbol: String) -> some View {
+        VStack(spacing: 12) {
+            if isLoading {
+                ProgressView().controlSize(.regular).tint(.cyan)
+            } else {
+                Image(systemName: symbol).font(.system(size: 28, weight: .light)).foregroundStyle(.cyan.opacity(0.8))
+            }
+            Text(title).font(.system(size: 16, weight: .semibold))
+            Text(detail).font(.system(size: 12)).foregroundStyle(.white.opacity(0.58)).multilineTextAlignment(.center).frame(maxWidth: 460)
+            if errorMessage != nil {
+                Button("Try another file") { importerPresented = true }.buttonStyle(.bordered)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(32)
+    }
+
+    private var footer: some View {
+        HStack {
+            Text("ENGINE API \(AudioForgeBridge.engineVersion())")
+            Spacer()
+            Text("ANALYSIS ONLY · NO PLAYBACK")
+        }
+        .font(.system(size: 9, weight: .medium, design: .monospaced)).tracking(0.8)
+        .foregroundStyle(.white.opacity(0.38))
+        .padding(.horizontal, 24).padding(.vertical, 12)
+        .background(Color.black.opacity(0.12))
+    }
+
+    private func axisLabel(_ value: String, width: CGFloat) -> some View {
+        Text(value).font(.system(size: 9, weight: .bold, design: .rounded)).tracking(1).foregroundStyle(.white.opacity(0.5)).frame(width: width)
+    }
+
+    private func drawPlayhead(in context: inout GraphicsContext, size: CGSize, data: AnalysisPresentation, start: Double, duration: Double) {
+        let x = (selectedTime - start) / duration * size.width
+        guard x >= 0, x <= size.width else { return }
+        var line = Path()
+        line.move(to: CGPoint(x: x, y: 0))
+        line.addLine(to: CGPoint(x: x, y: size.height))
+        context.stroke(line, with: .color(.white.opacity(0.8)), lineWidth: 1)
+    }
+
+    private func visibleRange(_ data: AnalysisPresentation) -> (Double, Double) {
+        let visibleDuration = max(data.duration / zoom, min(0.01, data.duration))
+        let start = min(max(0, selectedTime - visibleDuration / 2), max(0, data.duration - visibleDuration))
+        return (start, max(visibleDuration, 0.001))
+    }
+
+    private func frequencyLabel(_ frequency: Double) -> String {
+        frequency >= 1000 ? String(format: "%.1f k", frequency / 1000) : String(format: "%.0f Hz", frequency)
+    }
+
+    private func timeLabel(_ time: Double) -> String {
+        String(format: "%02d:%05.2f", Int(time) / 60, time.truncatingRemainder(dividingBy: 60))
+    }
+
+    private func load(_ url: URL) {
+        isLoading = true
+        errorMessage = nil
+        presentation = nil
+        Task {
+            do {
+                let result = try await Task.detached(priority: .userInitiated) {
+                    try Self.prepareAnalysis(from: url)
+                }.value
+                presentation = result
+                selectedTime = 0
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            isLoading = false
+        }
+    }
+
+    nonisolated private static func prepareAnalysis(from url: URL) throws -> AnalysisPresentation {
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        let file = try AVAudioFile(forReading: url)
+        let format = file.processingFormat
+        guard format.commonFormat == .pcmFormatFloat32,
+              let capacity = UInt32(exactly: min(file.length, Int64(format.sampleRate * 60))),
+              capacity >= 512,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity),
+              let channels = buffer.floatChannelData else {
+            throw NSError(domain: "AudioForgeAnalysis", code: 1, userInfo: [NSLocalizedDescriptionKey: "This file has no readable 512-frame float audio segment."])
+        }
+        try file.read(into: buffer, frameCount: capacity)
+        let frames = Int(buffer.frameLength)
+        let channelCount = Int(format.channelCount)
+        guard frames >= 512, channelCount > 0, channelCount <= 32,
+              format.sampleRate >= 8000, format.sampleRate <= 384000 else {
+            throw NSError(domain: "AudioForgeAnalysis", code: 2, userInfo: [NSLocalizedDescriptionKey: "The audio format is outside the analysis limits (8–384 kHz, 1–32 channels)."])
+        }
+        var interleaved = [Float](repeating: 0, count: frames * channelCount)
+        for frame in 0..<frames {
+            for channel in 0..<channelCount {
+                interleaved[frame * channelCount + channel] = channels[channel][frame]
+            }
+        }
+        let data = interleaved.withUnsafeBytes { Data($0) }
+        let analysis = try AudioForgeBridge.analyzeSamples(
+            data,
+            frameCount: UInt64(frames),
+            channelCount: UInt32(channelCount),
+            sampleRate: UInt32(format.sampleRate),
+            channelIndex: 0,
+            fftSize: 512,
+            hopSize: 1024,
+            waveformBucketCount: 600
+        )
+        return AnalysisPresentation(
+            title: url.deletingPathExtension().lastPathComponent,
+            sourceFrameCount: analysis.sourceFrameCount,
+            sampleRate: analysis.sampleRate,
+            fftSize: analysis.fftSize,
+            frameStarts: analysis.frameStarts.map { $0.doubleValue },
+            frequenciesHz: analysis.frequenciesHz.map { $0.doubleValue },
+            magnitudes: analysis.magnitudes.map { $0.floatValue },
+            waveformPeaks: analysis.waveformPeaks.map { $0.floatValue },
+            waveformTimesSeconds: analysis.waveformTimesSeconds.map { $0.doubleValue }
+        )
     }
 }

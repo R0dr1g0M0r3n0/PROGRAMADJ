@@ -2,6 +2,10 @@
 
 #include "audioforge/engine.h"
 
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
 NSErrorDomain const AudioForgeBridgeErrorDomain =
     @"com.audioforge.bridge.error";
 
@@ -98,6 +102,50 @@ NSErrorDomain const AudioForgeBridgeErrorDomain =
 
 @end
 
+@interface AudioForgeBridgeAnalysis ()
+- (instancetype)initWithFrameStarts:(NSArray<NSNumber *> *)frameStarts
+                      frequenciesHz:(NSArray<NSNumber *> *)frequenciesHz
+                         magnitudes:(NSArray<NSNumber *> *)magnitudes
+                      waveformPeaks:(NSArray<NSNumber *> *)waveformPeaks
+              waveformTimesSeconds:(NSArray<NSNumber *> *)waveformTimesSeconds
+                    sourceFrameCount:(uint64_t)sourceFrameCount
+                          sampleRate:(uint32_t)sampleRate
+                             fftSize:(uint32_t)fftSize
+                             hopSize:(uint32_t)hopSize
+                  analysisFrameCount:(uint32_t)analysisFrameCount
+                            binCount:(uint32_t)binCount;
+@end
+
+@implementation AudioForgeBridgeAnalysis
+- (instancetype)initWithFrameStarts:(NSArray<NSNumber *> *)frameStarts
+                      frequenciesHz:(NSArray<NSNumber *> *)frequenciesHz
+                         magnitudes:(NSArray<NSNumber *> *)magnitudes
+                      waveformPeaks:(NSArray<NSNumber *> *)waveformPeaks
+              waveformTimesSeconds:(NSArray<NSNumber *> *)waveformTimesSeconds
+                    sourceFrameCount:(uint64_t)sourceFrameCount
+                          sampleRate:(uint32_t)sampleRate
+                             fftSize:(uint32_t)fftSize
+                             hopSize:(uint32_t)hopSize
+                  analysisFrameCount:(uint32_t)analysisFrameCount
+                            binCount:(uint32_t)binCount {
+    self = [super init];
+    if (self != nil) {
+        _frameStarts = [frameStarts copy];
+        _frequenciesHz = [frequenciesHz copy];
+        _magnitudes = [magnitudes copy];
+        _waveformPeaks = [waveformPeaks copy];
+        _waveformTimesSeconds = [waveformTimesSeconds copy];
+        _sourceFrameCount = sourceFrameCount;
+        _sampleRate = sampleRate;
+        _fftSize = fftSize;
+        _hopSize = hopSize;
+        _analysisFrameCount = analysisFrameCount;
+        _binCount = binCount;
+    }
+    return self;
+}
+@end
+
 @implementation AudioForgeBridgeState
 
 - (instancetype)initWithEngineVersion:(NSString *)engineVersion
@@ -169,10 +217,132 @@ NSErrorDomain const AudioForgeBridgeErrorDomain =
         case AudioForgeBridgeErrorCodeInvalidTimeTransform:
             description = @"The time transform is invalid.";
             break;
+        case AudioForgeBridgeErrorCodeAnalysisFailed:
+            description = @"Audio analysis failed or exceeds the supported work limit.";
+            break;
     }
     return [NSError errorWithDomain:AudioForgeBridgeErrorDomain
                                code:code
                            userInfo:@{NSLocalizedDescriptionKey : description}];
+}
+
++ (nullable AudioForgeBridgeAnalysis *)analyzeSamples:(NSData *)samples
+                                          frameCount:(uint64_t)frameCount
+                                         channelCount:(uint32_t)channelCount
+                                          sampleRate:(uint32_t)sampleRate
+                                         channelIndex:(uint32_t)channelIndex
+                                              fftSize:(uint32_t)fftSize
+                                              hopSize:(uint32_t)hopSize
+                                  waveformBucketCount:(uint32_t)waveformBucketCount
+                                                error:(NSError **)error {
+    if (error != nullptr) *error = nil;
+    if (samples == nil || fftSize < 2 || fftSize > AUDIOFORGE_ANALYSIS_MAX_FFT_SIZE ||
+        (fftSize & (fftSize - 1)) != 0 || hopSize == 0 ||
+        waveformBucketCount == 0 || waveformBucketCount > 4096 ||
+        channelCount == 0 || frameCount > UINT64_MAX / channelCount ||
+        frameCount * channelCount > SIZE_MAX / sizeof(float) ||
+        samples.length != (NSUInteger)(frameCount * channelCount * sizeof(float))) {
+        if (error != nullptr) *error = [self errorForEngineErrorCode:
+            AudioForgeBridgeErrorCodeInvalidArgument];
+        return nil;
+    }
+
+    const float *sampleBytes = static_cast<const float *>(samples.bytes);
+    AudioForgeAudioBuffer source = AUDIOFORGE_AUDIO_BUFFER_INIT;
+    source.channel_count = channelCount;
+    source.sample_rate = sampleRate;
+    source.frame_count = frameCount;
+    source.samples = sampleBytes;
+    if (audioforge_audio_buffer_validate(&source) != AUDIOFORGE_STATUS_OK ||
+        channelIndex >= channelCount || frameCount < fftSize) {
+        if (error != nullptr) *error = [self errorForEngineErrorCode:
+            AudioForgeBridgeErrorCodeInvalidArgument];
+        return nil;
+    }
+
+    const uint32_t binCount = fftSize / 2 + 1;
+    const uint64_t operationsPerWindow = (uint64_t)binCount * fftSize;
+    const uint64_t maxWindows = AUDIOFORGE_ANALYSIS_MAX_DFT_OPERATIONS /
+                                operationsPerWindow;
+    const uint64_t analysisFrameCount = std::min<uint64_t>(
+        30, std::min<uint64_t>(maxWindows, 1 + (frameCount - fftSize) / hopSize));
+    if (analysisFrameCount == 0) {
+        if (error != nullptr) *error = [self errorForEngineErrorCode:
+            AudioForgeBridgeErrorCodeAnalysisFailed];
+        return nil;
+    }
+
+    std::vector<float> frequencies(binCount);
+    std::vector<float> windowMagnitudes(binCount);
+    uint64_t localFrameStart = 0;
+    NSMutableArray<NSNumber *> *frameStarts = [NSMutableArray arrayWithCapacity:
+        (NSUInteger)analysisFrameCount];
+    NSMutableArray<NSNumber *> *frequencyValues = [NSMutableArray arrayWithCapacity:binCount];
+    NSMutableArray<NSNumber *> *magnitudeValues = [NSMutableArray arrayWithCapacity:
+        (NSUInteger)(analysisFrameCount * binCount)];
+    NSMutableArray<NSNumber *> *waveformPeaks = [NSMutableArray arrayWithCapacity:
+        waveformBucketCount];
+    NSMutableArray<NSNumber *> *waveformTimesSeconds = [NSMutableArray arrayWithCapacity:
+        waveformBucketCount];
+
+    for (uint64_t index = 0; index < analysisFrameCount; ++index) {
+        const uint64_t lastStart = frameCount - fftSize;
+        const uint64_t start = analysisFrameCount == 1 ? 0 :
+            (uint64_t)((long double)index * lastStart / (analysisFrameCount - 1));
+        AudioForgeAudioBuffer window = source;
+        window.frame_count = fftSize;
+        window.samples = sampleBytes + start * channelCount;
+        AudioForgeAnalysisRequest request = AUDIOFORGE_ANALYSIS_REQUEST_INIT;
+        request.input = &window;
+        request.channel_index = channelIndex;
+        request.fft_size = fftSize;
+        request.hop_size = hopSize;
+        request.output_magnitudes = windowMagnitudes.data();
+        request.magnitude_capacity = windowMagnitudes.size();
+        request.output_frame_starts = &localFrameStart;
+        request.frame_start_capacity = 1;
+        request.output_frequencies_hz = frequencies.data();
+        request.frequency_capacity = frequencies.size();
+        AudioForgeAnalysisResult result = AUDIOFORGE_ANALYSIS_RESULT_INIT;
+        if (audioforge_engine_analyze(&request, &result) != AUDIOFORGE_STATUS_OK ||
+            result.frame_count != 1 || result.bin_count != binCount) {
+            if (error != nullptr) *error = [self errorForEngineErrorCode:
+                AudioForgeBridgeErrorCodeAnalysisFailed];
+            return nil;
+        }
+        [frameStarts addObject:@(start)];
+        for (uint32_t bin = 0; bin < binCount; ++bin) {
+            if (index == 0) [frequencyValues addObject:@(frequencies[bin])];
+            [magnitudeValues addObject:@(windowMagnitudes[bin])];
+        }
+    }
+
+    for (uint32_t bucket = 0; bucket < waveformBucketCount; ++bucket) {
+        const uint64_t begin = (uint64_t)bucket * frameCount / waveformBucketCount;
+        const uint64_t end = std::max<uint64_t>(begin + 1,
+            (uint64_t)(bucket + 1) * frameCount / waveformBucketCount);
+        float peak = 0.0f;
+        for (uint64_t frame = begin; frame < std::min<uint64_t>(end, frameCount); ++frame) {
+            const float value = std::fabs(sampleBytes[frame * channelCount + channelIndex]);
+            if (!std::isfinite(value)) {
+                if (error != nullptr) *error = [self errorForEngineErrorCode:
+                    AudioForgeBridgeErrorCodeInvalidArgument];
+                return nil;
+            }
+            peak = std::max(peak, value);
+        }
+        [waveformPeaks addObject:@(peak)];
+        const long double centerFrame = ((long double)begin + end) / 2.0L;
+        [waveformTimesSeconds addObject:@((double)(centerFrame / sampleRate))];
+    }
+
+    return [[AudioForgeBridgeAnalysis alloc]
+        initWithFrameStarts:frameStarts frequenciesHz:frequencyValues
+        magnitudes:magnitudeValues waveformPeaks:waveformPeaks
+        waveformTimesSeconds:waveformTimesSeconds
+        sourceFrameCount:frameCount sampleRate:sampleRate fftSize:fftSize
+        hopSize:hopSize analysisFrameCount:(uint32_t)analysisFrameCount
+        binCount:binCount];
 }
 
 @end

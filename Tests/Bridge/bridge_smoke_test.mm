@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 
 int main(void) {
     @autoreleasepool {
@@ -89,6 +90,70 @@ int main(void) {
             outputFrame != 212 ||
             [transform mapSourceFrame:110 outputFrame:&outputFrame]) {
             fprintf(stderr, "FAIL: bridge time transform mapping\n");
+            return EXIT_FAILURE;
+        }
+
+        const uint32_t sampleRate = 8192;
+        const uint64_t frameCount = 4096;
+        NSMutableData *toneData = [NSMutableData
+            dataWithLength:(NSUInteger)(frameCount * sizeof(float))];
+        float *toneSamples = (float *)toneData.mutableBytes;
+        for (uint64_t frame = 0; frame < frameCount; ++frame) {
+            toneSamples[frame] = (float)sin(2.0 * 3.14159265358979323846 *
+                                            512.0 * frame / sampleRate);
+        }
+        NSError *analysisError = nil;
+        AudioForgeBridgeAnalysis *analysis = [AudioForgeBridge
+            analyzeSamples:toneData
+                frameCount:frameCount
+               channelCount:1
+                sampleRate:sampleRate
+               channelIndex:0
+                    fftSize:256
+                    hopSize:128
+        waveformBucketCount:30
+                      error:&analysisError];
+        if (analysis == nil || analysisError != nil ||
+            analysis.frameStarts.count != analysis.analysisFrameCount ||
+            analysis.frequenciesHz.count != 129 ||
+            analysis.magnitudes.count != analysis.analysisFrameCount * 129 ||
+            analysis.waveformPeaks.count != 30 ||
+            analysis.waveformTimesSeconds.count != 30 ||
+            fabs(analysis.waveformTimesSeconds[0].doubleValue -
+                 (68.0 / sampleRate)) > 1e-12 ||
+            fabs(analysis.waveformTimesSeconds[1].doubleValue -
+                 (204.5 / sampleRate)) > 1e-12 ||
+            fabs(analysis.waveformTimesSeconds[29].doubleValue -
+                 (4027.5 / sampleRate)) > 1e-12 ||
+            fabs(analysis.frequenciesHz[16].doubleValue - 512.0) > 0.001 ||
+            analysis.frameStarts[1].unsignedLongLongValue != 132 ||
+            analysis.waveformPeaks[0].floatValue < 0.9f ||
+            fabs(analysis.waveformPeaks[0].floatValue -
+                 analysis.magnitudes[16].floatValue) < 0.1f) {
+            fprintf(stderr, "FAIL: calibrated analysis and sample waveform bridge (analysis=%p error=%s frames=%lu bins=%lu mags=%lu freq16=%.3f frame1=%llu peak0=%.3f mag16=%.3f)\n",
+                    analysis, analysisError.localizedDescription.UTF8String,
+                    (unsigned long)analysis.analysisFrameCount,
+                    (unsigned long)analysis.frequenciesHz.count,
+                    (unsigned long)analysis.magnitudes.count,
+                    analysis.frequenciesHz[16].doubleValue,
+                    analysis.frameStarts[1].unsignedLongLongValue,
+                    analysis.waveformPeaks[0].floatValue,
+                    analysis.magnitudes[16].floatValue);
+            return EXIT_FAILURE;
+        }
+
+        analysisError = nil;
+        if ([AudioForgeBridge analyzeSamples:toneData
+                                  frameCount:frameCount
+                                 channelCount:1
+                                  sampleRate:sampleRate
+                                 channelIndex:0
+                                      fftSize:3
+                                      hopSize:128
+                          waveformBucketCount:30
+                                        error:&analysisError] != nil ||
+            analysisError == nil) {
+            fprintf(stderr, "FAIL: invalid analysis request must fail honestly\n");
             return EXIT_FAILURE;
         }
     }
