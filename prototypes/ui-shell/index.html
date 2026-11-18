@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Cross Music Editor</title>
+  <link rel="stylesheet" href="studio.css">
+  <script defer src="model.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#workspace">Skip to workspace</a>
+  <header class="topbar">
+    <div class="wordmark">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M6 16h4l3-7 5 14 3-7h5"/>
+        <path d="M16 4v2m0 20v2" class="logo-tick"/>
+      </svg>
+      <div><strong>Cross Music Editor</strong><span>Studio Workbench</span></div>
+    </div>
+    <div class="top-meta">
+      <span class="project-label"><span>Collection</span> Night Transit Session</span>
+      <span class="demo-tag">Synthetic demo</span>
+    </div>
+  </header>
+  <div class="studio">
+    <aside class="rail">
+      <nav aria-label="Workspaces">
+        <p class="rail-label">Workspaces</p>
+        <ul>
+          <li><a href="#library" data-workspace><span class="nav-icon" aria-hidden="true"></span>Library</a></li>
+          <li><a href="#dj-preparation" data-workspace aria-current="page"><span class="nav-icon" aria-hidden="true"></span>DJ Preparation</a></li>
+          <li><a href="#restoration" data-workspace><span class="nav-icon" aria-hidden="true"></span>Restoration</a></li>
+          <li><a href="#warp" data-workspace><span class="nav-icon" aria-hidden="true"></span>Warp</a></li>
+          <li><a href="#sample-repair" data-workspace><span class="nav-icon" aria-hidden="true"></span>Sample Repair</a></li>
+          <li><a href="#analysis" data-workspace><span class="nav-icon" aria-hidden="true"></span>Analysis</a></li>
+        </ul>
+      </nav>
+      <div class="rail-bottom">
+        <span class="rail-label">Session source</span>
+        <strong>Synthetic collection</strong>
+        <span>Demo data only. No audio playback or processing.</span>
+      </div>
+    </aside>
+    <main id="workspace" tabindex="-1">
+      <noscript>Enable JavaScript to try the local studio demo.</noscript>
+    </main>
+  </div>
+  <footer class="statusbar">
+    <span><i aria-hidden="true"></i> Offline prototype</span>
+    <span id="footer-context">DJ Preparation</span>
+    <span class="footer-end">UI DEMO <b>·</b> NO AUDIO ENGINE</span>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import test from 'node:test';
+import { runInNewContext } from 'node:vm';
+
+function fixture(name) {
+  const path = new URL(name, import.meta.url);
+  return existsSync(path) ? readFileSync(path, 'utf8') : '';
+}
+
+const html = fixture('index.html');
+const sandbox = {};
+runInNewContext(fixture('model.js'), sandbox);
+const model = sandbox.CrossMusicDemo ?? {};
+const plain = (value) => JSON.parse(JSON.stringify(value));
+
+test('the local shell opens DJ Preparation and links all six workspaces', () => {
+  assert.match(html, /<title>Cross Music Editor<\/title>/, 'Expected the document title to identify the editor');
+  const links = [...html.matchAll(/href="#([\w-]+)" data-workspace(?: aria-current="page")?>([^<]*(?:<[^>]+>[^<]*)*?)<\/a>/g)];
+  assert.deepEqual(links.map((link) => link[1]), [
+    'library', 'dj-preparation', 'restoration', 'warp', 'sample-repair', 'analysis',
+  ]);
+  assert.match(html, /href="#dj-preparation" data-workspace aria-current="page"/);
+  assert.match(html, /<main id="workspace" tabindex="-1">/);
+  assert.match(html, /synthetic demo/i);
+});
+
+test('the prototype loads only adjacent classic scripts and a local stylesheet', () => {
+  const scripts = [...html.matchAll(/<script\b([^>]*)>/g)].map((match) => match[1]);
+  assert.deepEqual(scripts, [' defer src="model.js"', ' defer src="app.js"'],
+    'Expected ordered classic scripts suitable for direct file loading');
+  const targets = [...html.matchAll(/\b(?:src|href)="([^"]+)"/g)].map((match) => match[1]);
+  assert.ok(targets.includes('studio.css'));
+  assert.ok(targets.every((target) => /^#[a-z-]+$|^[a-z-]+\.(?:js|css)$/.test(target)));
+});
+
+test('transport seek clamps to the track and wraps only when the demo loop is active', () => {
+  const { seek, advance } = model.transport ?? {};
+  assert.equal(seek?.(323, 228), 228, 'Expected seeks past the end to stop at 228 seconds');
+  assert.equal(seek(-1, 228), 0);
+  assert.equal(advance(227, 2, 228, null), 228);
+  assert.equal(advance(15.5, 1, 228, { start: 8, end: 16 }), 8.5);
+  assert.equal(advance(2, 1, 228, { start: 8, end: 16 }), 3);
+});
+
+test('timeline zoom centers the playhead where possible and stays inside the track', () => {
+  const view = model.transport?.visibleWindow;
+  assert.deepEqual(plain(view?.(228, 100, 2) ?? null), { start: 43, end: 157 },
+    'Expected 2× zoom to center on the playhead');
+  assert.deepEqual(plain(view(228, 220, 4)), { start: 171, end: 228 });
+});
+
+test('search matches track and metadata without case sensitivity and supports no results', () => {
+  const rows = [
+    { title: 'Night Transit', artist: 'Mara Vale', key: '8A' },
+    { title: 'Low Current', artist: 'Static Palm', key: '9A' },
+  ];
+  assert.deepEqual(plain(model.filterTracks?.(rows, '  PALM ') ?? []), [rows[1]],
+    'Expected a case-insensitive match on artist metadata');
+  assert.deepEqual(plain(model.filterTracks(rows, '13A')), []);
+  assert.deepEqual(plain(model.filterTracks(rows, '')), rows);
+});
+
+test('sample pointer coordinates snap to a discrete index and signed integer value', () => {
+  const pointAt = model.samples?.pointAt;
+  assert.deepEqual(plain(pointAt?.(0.52, 0.255, 9) ?? null), { index: 4, value: 49 },
+    'Expected mapped pointer input to select sample 4 and set +49');
+  assert.deepEqual(plain(pointAt(2, -1, 9)), { index: 8, value: 100 });
+  assert.deepEqual(plain(pointAt(-1, 2, 9)), { index: 0, value: -100 });
+});
+
+test('pencil strokes undo as one edit, canceled strokes are discarded, reset is undoable', () => {
+  const edit = model.samples?.createEditor([0, 20, -20]);
+  assert.ok(edit, 'Expected a reversible synthetic sample editor');
+  edit.begin();
+  edit.set(0, 115);
+  edit.set(1, -11.4);
+  edit.commit();
+  assert.deepEqual(plain(edit.values), [100, -11, -20]);
+  assert.equal(edit.undo(), true);
+  assert.deepEqual(plain(edit.values), [0, 20, -20]);
+  assert.equal(edit.undo(), false);
+  edit.begin();
+  edit.set(0, 55);
+  edit.cancel();
+  assert.equal(edit.canUndo, false);
+  assert.deepEqual(plain(edit.values), [0, 20, -20]);
+  edit.set(2, 12);
+  edit.reset();
+  assert.deepEqual(plain(edit.values), [0, 20, -20]);
+  edit.undo();
+  assert.deepEqual(plain(edit.values), [0, 20, 12]);
+});
+
+test('the Warp marker nudge respects adjacent anchors and supports exact reset', () => {
+  const nudge = model.warp?.offset;
+  assert.equal(nudge?.(10, 0, 18, 15), 4, 'Expected the offset to stop one tick before the next anchor');
+  assert.equal(nudge(10, 0, -18, 5), -4);
+  assert.equal(nudge(10, 0, 2, 15), 2);
+});
+
+test('the file preview ships the studio stylesheet and its visual interaction rules', () => {
+  const css = fixture('studio.css');
+  assert.ok(css.length, 'Expected the linked studio.css to exist beside index.html');
+  assert.match(css, /:focus-visible\s*\{[^}]*outline:/, 'Keyboard focus needs a visible outline');
+  assert.match(css, /\.grid-on \.grid-lines\s*\{[^}]*visibility:\s*visible/, 'Grid toggle must reveal beat lines');
+  assert.match(css, /#sample-plot\s*\{[^}]*touch-action:\s*none/, 'Touch pencil must not scroll the plot during a stroke');
+});
+
+test('a pencil stroke fills skipped sample indexes in either direction and undoes once', () => {
+  const editor = model.samples.createEditor([0, 0, 0, 0, 0]);
+  assert.equal(typeof editor.strokeTo, 'function', 'Expected a stroke operation that fills gaps between pointer events');
+  editor.begin();
+  editor.strokeTo(1, -30);
+  editor.strokeTo(4, 30);
+  assert.deepEqual(plain(editor.values), [0, -30, -10, 10, 30]);
+  editor.strokeTo(2, -10);
+  assert.deepEqual(plain(editor.values), [0, -30, -10, 10, 30]);
+  editor.strokeTo(0, 10);
+  editor.strokeTo(0, 20);
+  editor.commit();
+  assert.deepEqual(plain(editor.values), [20, 0, -10, 10, 30]);
+  assert.equal(editor.undo(), true);
+  assert.deepEqual(plain(editor.values), [0, 0, 0, 0, 0]);
+  assert.equal(editor.canUndo, false);
+});
+
+test('a canceled stroke leaves no edits or anchor to connect to the next stroke', () => {
+  const editor = model.samples.createEditor([0, 0, 0, 0]);
+  assert.equal(typeof editor.strokeTo, 'function', 'Expected a reversible pencil stroke operation');
+  editor.begin();
+  editor.strokeTo(0, 40);
+  editor.strokeTo(2, 60);
+  editor.cancel();
+  assert.deepEqual(plain(editor.values), [0, 0, 0, 0]);
+  editor.strokeTo(0, 40);
+  editor.begin();
+  editor.strokeTo(3, -30);
+  editor.commit();
+  assert.deepEqual(plain(editor.values), [0, 0, 0, -30]);
+});
