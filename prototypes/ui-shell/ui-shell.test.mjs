@@ -14,13 +14,14 @@ runInNewContext(fixture('model.js'), sandbox);
 const model = sandbox.CrossMusicDemo ?? {};
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
-test('the local shell opens DJ Preparation and links all six workspaces', () => {
+test('the local shell opens Library and links all six workspaces', () => {
   assert.match(html, /<title>Cross Music Editor<\/title>/, 'Expected the document title to identify the editor');
   const links = [...html.matchAll(/href="#([\w-]+)" data-workspace(?: aria-current="page")?>([^<]*(?:<[^>]+>[^<]*)*?)<\/a>/g)];
   assert.deepEqual(links.map((link) => link[1]), [
     'library', 'dj-preparation', 'restoration', 'warp', 'sample-repair', 'analysis',
   ]);
-  assert.match(html, /href="#dj-preparation" data-workspace aria-current="page"/);
+  assert.match(html, /href="#library" data-workspace aria-current="page"/,
+    'Expected Library to be the default workspace link');
   assert.match(html, /<main id="workspace" tabindex="-1">/);
   assert.match(html, /synthetic demo/i);
 });
@@ -159,13 +160,24 @@ function renderWorkspace(route) {
     }
     return nodes.get(selector);
   }
+  const location = { hash: route ? `#${route}` : '' };
+  const windowEvents = new Map();
   runInNewContext(fixture('app.js'), {
     CrossMusicDemo: model,
     document: { querySelector: node, querySelectorAll: () => [] },
-    location: { hash: `#${route}` },
-    window: { addEventListener() {} },
+    location,
+    window: { addEventListener: (type, handler) => windowEvents.set(type, handler), scrollTo() {} },
+    cancelAnimationFrame() {},
   });
-  return { html: node('main').innerHTML, node };
+  return {
+    html: node('main').innerHTML,
+    node,
+    go(next) {
+      location.hash = `#${next}`;
+      windowEvents.get('hashchange')?.();
+      return node('main').innerHTML;
+    },
+  };
 }
 
 test('each workspace uses the shared header to identify its own collection, track, or source fixture', () => {
@@ -190,8 +202,8 @@ test('the Library provides a labelled playlist browser and a read-only listening
   const { html: rendered, node } = renderWorkspace('library');
   assert.match(rendered, /role="group" aria-label="Playlists"/, 'Expected a labelled playlist browser');
   assert.match(rendered, /<button[^>]+data-playlist="all"[^>]+aria-pressed="true"/);
-  assert.match(rendered, /<h2>Listening desk<\/h2>/);
-  assert.match(node('#library-detail').innerHTML, /Night Transit/);
+  assert.match(rendered, /<nav aria-label="Library collection">/, 'Expected dedicated Library collection navigation');
+  assert.match(node('#listening-track').innerHTML, /Night Transit/);
 
   node('#playlist-filters').fire('click', {
     target: { closest: () => ({ dataset: { playlist: 'opening' } }) },
@@ -199,17 +211,19 @@ test('the Library provides a labelled playlist browser and a read-only listening
   const rows = node('#track-rows').innerHTML;
   assert.match(rows, /Night Transit[\s\S]*Low Current[\s\S]*After the Signal/);
   assert.doesNotMatch(rows, /Glass Recall/);
-  const order = node('#library-order').innerHTML;
+  assert.match(node('#demo-queue').innerHTML, /Low Current[\s\S]*Glass Recall[\s\S]*After the Signal/);
+  node('#queue-source').fire('click');
+  const order = node('#demo-queue').innerHTML;
   assert.match(order, /<ol[\s\S]*Low Current[\s\S]*After the Signal[\s\S]*<\/ol>/);
-  assert.match(order, /no playback/i);
-  assert.doesNotMatch(order, /<(?:button|a|audio)\b/);
+  assert.doesNotMatch(order, /Glass Recall|<(?:button|a|audio)\b/);
 
   node('#track-rows').fire('click', {
     target: { closest: () => ({ dataset: { track: '1' } }) },
   });
-  assert.match(node('#library-detail').innerHTML, /Low Current/);
-  assert.match(node('#library-order').innerHTML, /After the Signal/);
-  assert.doesNotMatch(node('#library-order').innerHTML, /Low Current/);
+  assert.match(node('#listening-track').innerHTML, /Low Current/);
+  assert.match(node('#demo-queue').innerHTML, /After the Signal/);
+  assert.doesNotMatch(node('#demo-queue').innerHTML, /Low Current/);
+  assert.match(node('#listening-status').textContent, /Low Current.*1 track.*Opening set/);
 });
 
 test('the browser visual language reuses source, row, state, and reflow styles', () => {
@@ -219,4 +233,81 @@ test('the browser visual language reuses source, row, state, and reflow styles',
   assert.match(css, /\.playlist-choice\[aria-pressed="true"\]/, 'The selected playlist needs a visible state');
   assert.match(css, /@media\s*\(max-width:[^)]+\)\s*\{[\s\S]*?\.workspace-source\s*\{[^}]*flex-wrap:\s*wrap/,
     'Source identity has to reflow on narrow screens');
+});
+
+test('the collection uses a desktop shelf and listening column without changing reading order', () => {
+  const css = fixture('studio.css');
+  assert.match(html, /<main id="workspace"[\s\S]*?<\/main>\s*<aside id="listening-desk"/);
+  assert.match(css, /\.studio:has\(> \.listening-desk\[data-layout="expanded"\]\)\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) minmax\(/);
+  assert.match(css, /\.library-grid\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*minmax\([^)]*\) minmax\(0, 1fr\)/);
+  assert.match(css, /\.album-sleeves\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fit,/);
+});
+
+test('the narrow Library heading links to the focusable listening desk without rebuilding Library', () => {
+  const { html: rendered, node, go } = renderWorkspace('library');
+  const css = fixture('studio.css');
+  const header = rendered.match(/<header class="page-head">[\s\S]*?<\/header>/)?.[0] ?? '';
+  assert.match(header, /href="#listening-desk">Go to Now Playing<\/a>/, 'Expected the jump beside the Library heading');
+  assert.match(html, /<aside id="listening-desk"[^>]*tabindex="-1"/);
+  assert.equal([...html.matchAll(/id="listening-desk"/g)].length, 1);
+  assert.match(css, /#playlist-filters\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(css, /\.playlist-choice\s*\{[^}]*min-height:\s*2\.75rem/);
+
+  node('#track-search').value = 'palm';
+  node('#track-search').fire('input');
+  const rows = node('#track-rows').innerHTML;
+  assert.match(rows, /Low Current/);
+  assert.doesNotMatch(rows, /Night Transit/);
+  node('main').innerHTML += '<!-- current Library instance -->';
+  assert.match(go('listening-desk'), /current Library instance/);
+  assert.equal(node('#track-rows').innerHTML, rows);
+});
+
+test('bare and unrecognized routes open Library and expose the shared demo disclaimer', () => {
+  for (const route of ['', 'unknown']) {
+    assert.match(renderWorkspace(route).html, /<h1 id="library"/,
+      'Expected unrecognized or empty hash to open Library');
+  }
+  assert.match(html, /<h2[^>]*>Now Playing<\/h2>/);
+  assert.match(html, /Demo[^<]*[Nn]o playback/);
+  assert.match(html, /id="listening-status" role="status"/);
+  assert.doesNotMatch(html, /<audio\b/);
+});
+
+test('sleeve selection filters Library rows without changing the selected track or the queue', () => {
+  const { node } = renderWorkspace('library');
+  const initialQueue = node('#demo-queue').innerHTML;
+  node('#album-filters').fire('click', {
+    target: { closest: () => ({ dataset: { album: 'submerged' } }) },
+  });
+  const rows = node('#track-rows').innerHTML;
+  assert.match(rows, /Low Current/, 'Expected album drill-down to display a track from that release');
+  assert.doesNotMatch(rows, /Night Transit|Glass Recall/);
+  assert.match(node('#listening-track').innerHTML, /Night Transit/);
+  assert.equal(node('#demo-queue').innerHTML, initialQueue);
+  node('#track-search').value = 'no match';
+  node('#track-search').fire('input');
+  assert.match(node('#track-rows').innerHTML, /No matching tracks/);
+  assert.equal(node('#demo-queue').innerHTML, initialQueue);
+});
+
+test('the shared queue keeps the chosen order and a separate selected track across workspace changes', () => {
+  const { node, go } = renderWorkspace('library');
+  assert.match(node('#demo-queue').innerHTML, /Low Current.*Glass Recall/s,
+    'Expected the default demo queue to follow collection order');
+  node('#playlist-filters').fire('click', {
+    target: { closest: () => ({ dataset: { playlist: 'late' } }) },
+  });
+  node('#queue-source').fire('click');
+  node('#track-rows').fire('click', {
+    target: { closest: () => ({ dataset: { track: '2' } }) },
+  });
+  assert.match(node('#demo-queue').innerHTML, /Night Transit.*Silver Boundary/s);
+  const order = node('#demo-queue').innerHTML;
+  for (const route of ['dj-preparation', 'restoration', 'warp', 'sample-repair', 'analysis', 'library']) {
+    go(route);
+    assert.match(node('#listening-track').innerHTML, /Glass Recall/);
+    assert.equal(node('#demo-queue').innerHTML, order);
+  }
+  assert.match(go('dj-preparation'), /class="source-identity"[\s\S]*?<strong>Glass Recall<\/strong>/);
 });

@@ -5,6 +5,7 @@
   const main = document.querySelector('main');
   const nav = [...document.querySelectorAll('[data-workspace]')];
   const footer = document.querySelector('#footer-context');
+  const desk = document.querySelector('#listening-desk');
   const $ = (selector, root = main) => root.querySelector(selector);
   const $$ = (selector, root = main) => [...root.querySelectorAll(selector)];
 
@@ -21,7 +22,6 @@
     loop: 'M17 2l4 4-4 4M3 11V8a2 2 0 012-2h16M7 22l-4-4 4-4m14-1v3a2 2 0 01-2 2H3',
     grid: 'M4 4h16v16H4Zm5 0v16m6-16v16M4 9h16M4 15h16',
     minus: 'M5 12h14', plus: 'M5 12h14m-7-7v14',
-    arrow: 'M4 12h15m-6-6 6 6-6 6',
     search: 'M15.5 15.5 21 21M17 10.5a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0Z',
   };
   function icon(name) {
@@ -31,12 +31,45 @@
     $('.nav-icon', link).innerHTML = icon(link.hash.slice(1));
   });
 
+  const albums = {
+    transit: {
+      name: 'Night Transit', artist: 'Mara Vale', year: 2024, code: 'NT / 01',
+      art: `<rect width="120" height="120" fill="#143e36"/><circle cx="85" cy="44" r="26" fill="#afd7a7"/>
+        <path d="M0 80 46 34l15 12 59 74H0Z" fill="#0c2525"/>
+        <path d="M2 112 55 59l52 61M17 120l39-50 33 50M38 120l19-36 13 36" fill="none" stroke="#6ee5b9" stroke-width="2"/>
+        <path d="M8 17h46M8 22h27" stroke="#afd7a7" stroke-width="2"/>`,
+    },
+    submerged: {
+      name: 'Submerged Lines', artist: 'Static Palm', year: 2023, code: 'SL / 02',
+      art: `<rect width="120" height="120" fill="#192749"/>
+        <path d="M18 18h84v84H18Z" fill="#244d72" stroke="#a0cbe3"/>
+        <path d="M18 51q20-26 42 0t42 0M18 60q20-26 42 0t42 0M18 69q20-26 42 0t42 0M18 78q20-26 42 0t42 0M18 87q20-26 42 0t42 0" fill="none" stroke="#8bd0dc" stroke-width="2"/>
+        <path d="M65 18v84M73 18v84M81 18v84" stroke="#192749" opacity=".6"/>
+        <circle cx="31" cy="31" r="3" fill="#e6f2bc"/>`,
+    },
+    glass: {
+      name: 'Glass Archive', artist: 'Fallow System', year: 2022, code: 'GA / 03',
+      art: `<rect width="120" height="120" fill="#ecc982"/>
+        <path d="M13 110 34 40l33 16-10 40ZM34 40l49-26-16 42Z" fill="#17292e"/>
+        <path d="M57 96 67 56l37-14-8 54-38 15Z" fill="#ad553f"/>
+        <path d="M34 40l23 56 47-54M67 56l16-42 21 28M13 110l44-14 1 15" fill="none" stroke="#fff1c2"/>
+        <path d="M10 19h36M10 25h22M92 110h18" stroke="#241b18" stroke-width="2"/>`,
+    },
+    boundary: {
+      name: 'Boundary Conditions', artist: 'Inland Relay', year: 2025, code: 'BC / 04',
+      art: `<rect width="120" height="120" fill="#38293f"/>
+        <path d="M0 0h120v38H0Z" fill="#bea7c4"/>
+        <path d="M60 25c22 9 44 26 43 54s-26 28-43 35c-17-7-42-7-43-35S38 34 60 25Z" fill="#6d4c73" stroke="#efcbd6" stroke-width="2"/>
+        <path d="M60 37c25 18 33 36 28 47-5 12-20 12-28 19-8-7-23-7-28-19-5-11 3-29 28-47ZM60 52c20 14 16 28 0 37-16-9-20-23 0-37Z" fill="none" stroke="#efcbd6" stroke-width="2"/>
+        <path d="M8 12h23M8 18h14m76 0h14" stroke="#38293f" stroke-width="2"/>`,
+    },
+  };
   const tracks = [
-    { title: 'Night Transit', artist: 'Mara Vale', key: '8A', bpm: 128, duration: 228, type: 'Deep House', seed: 3, hue: 170 },
-    { title: 'Low Current', artist: 'Static Palm', key: '9A', bpm: 124, duration: 252, type: 'Dub Techno', seed: 12, hue: 217 },
-    { title: 'Glass Recall', artist: 'Fallow System', key: '7A', bpm: 132, duration: 216, type: 'Breaks', seed: 22, hue: 37 },
-    { title: 'After the Signal', artist: 'Mara Vale', key: '8B', bpm: 126, duration: 244, type: 'Deep House', seed: 31, hue: 281 },
-    { title: 'Silver Boundary', artist: 'Inland Relay', key: '6A', bpm: 130, duration: 232, type: 'Techno', seed: 42, hue: 343 },
+    { title: 'Night Transit', artist: 'Mara Vale', key: '8A', bpm: 128, duration: 228, type: 'Deep House', seed: 3, album: 'transit' },
+    { title: 'Low Current', artist: 'Static Palm', key: '9A', bpm: 124, duration: 252, type: 'Dub Techno', seed: 12, album: 'submerged' },
+    { title: 'Glass Recall', artist: 'Fallow System', key: '7A', bpm: 132, duration: 216, type: 'Breaks', seed: 22, album: 'glass' },
+    { title: 'After the Signal', artist: 'Mara Vale', key: '8B', bpm: 126, duration: 244, type: 'Deep House', seed: 31, album: 'transit' },
+    { title: 'Silver Boundary', artist: 'Inland Relay', key: '6A', bpm: 130, duration: 232, type: 'Techno', seed: 42, album: 'boundary' },
   ];
   const playlists = [
     { id: 'all', name: 'All tracks', items: tracks },
@@ -72,7 +105,8 @@
   ];
 
   const dj = { time: 67.5, zoom: 1, view: { start: 0, end: 228 }, cue: -1, loop: null, grid: true, running: false, frame: null };
-  const library = { query: '', genre: '', playlist: playlists[0] };
+  const library = { query: '', genre: '', playlist: playlists[0], album: '' };
+  let queueSource = playlists[0];
   const restore = { issue: 0, preview: false, reviewed: new Set() };
   const arrangement = { clip: 1, marker: 1, offsets: clips.map(({ points }) => points.map(() => 0)) };
   const sample = { index: 8, editor: samples.createEditor([-4, 8, 25, 37, 31, 16, -11, -35, 86, -47, -30, -1, 20, 33, 29, 12, -8]) };
@@ -95,17 +129,39 @@
     return `<header class="panel-head"><h2>${title}</h2>${note ? `<span>${note}</span>` : ''}</header>`;
   }
 
-  function recordArt(item) {
-    return `<span class="record-art" style="--record-hue:${item.hue}" aria-hidden="true"></span>`;
+  function sleeve(album) {
+    return `<svg class="record-art" viewBox="0 0 120 120" aria-hidden="true" focusable="false">${albums[album].art}</svg>`;
   }
 
-  function page(id, title, description, { label, name, detail, item, specs = [] }) {
+  function renderListeningDesk(announce = false) {
+    const item = track();
+    const { name, items } = queueSource;
+    const position = items.indexOf(item);
+    const next = items.slice(position + 1);
+    const count = `${next.length} track${next.length === 1 ? '' : 's'}`;
+    $('#listening-track', desk).innerHTML = `${sleeve(item.album)}
+      <div><strong>${item.title}</strong><span>${item.artist} · ${albums[item.album].name}</span>
+      <small>${item.bpm} BPM / ${item.key} / ${time(item.duration)}</small></div>`;
+    $('#queue-summary', desk).textContent = `${name} · ${count}`;
+    $('#demo-queue', desk).innerHTML = next.length ? `
+      ${position < 0 ? '<p>Selected track is outside this queue. Showing its full order.</p>' : ''}
+      <ol>${next.map((entry) => `
+        <li><div class="order-entry">
+          <span><strong>${entry.title}</strong><small>${entry.artist}</small></span>
+          <time datetime="PT${entry.duration}S">${time(entry.duration)}</time>
+        </div></li>`).join('')}</ol>` : '<p>No tracks follow this selection.</p>';
+    if (announce) {
+      $('#listening-status', desk).textContent =
+        `Selected ${item.title}. Demo queue: ${count} in ${name}.`;
+    }
+  }
+
+  function page(id, title, description, { label, name, detail, item, specs = [] }, headingAction = '') {
+    const heading = `<h1 id="${id}" tabindex="-1">${title}</h1><p class="intro">${description}</p>`;
     return `<header class="page-head">
-      <div class="page-title">
-        <h1 id="${id}" tabindex="-1">${title}</h1><p class="intro">${description}</p>
-      </div>
+      <div class="page-title">${headingAction ? `<div>${heading}</div>${headingAction}` : heading}</div>
       <div class="workspace-source">
-        ${item ? recordArt(item) : `<span class="source-icon">${icon(id)}</span>`}
+        ${item ? sleeve(item.album) : `<span class="source-icon">${icon(id)}</span>`}
         <div class="source-identity">
           <span class="eyebrow">${label}</span><strong>${name}</strong><span>${detail}</span>
         </div>
@@ -343,110 +399,146 @@
     }));
   }
 
+  function playlistButton({ id, name, items }) {
+    return `<button type="button" class="playlist-choice" data-playlist="${id}" aria-pressed="${library.playlist.id === id}">
+      ${name} <span aria-hidden="true">${items.length}</span>
+    </button>`;
+  }
+
   function libraryPage() {
-    return `${page('library', 'Library', 'Browse playlists and choose a track for DJ Preparation.', {
-      label: 'Demo collection', name: 'Night Transit Session', detail: `${tracks.length} tracks · ${playlists.length - 1} playlists`,
-    })}
-      <div class="work-grid library-grid">
-        <section class="panel library-panel" aria-label="Track collection">
-          <header class="panel-head"><h2 id="collection-title">Track collection</h2><span>Demo tracks</span></header>
-          <div id="playlist-filters" class="playlist-shelf" role="group" aria-label="Playlists">
-            <span class="eyebrow" aria-hidden="true">Playlists</span>
-            <div class="inline-controls">${playlists.map(({ id, name, items }) => `
-              <button type="button" class="playlist-choice" data-playlist="${id}" aria-pressed="${library.playlist.id === id}">
-                ${name} <span aria-hidden="true">${items.length}</span>
-              </button>`).join('')}</div>
-          </div>
-          <div class="filter-bar">
-            <label class="filter-field" for="track-search"><span>Search tracks</span><span class="search-input">${icon('search')}<input id="track-search" type="search" placeholder="Title, artist, or key"></span></label>
-            <label class="filter-field" for="genre-filter"><span>Genre</span><select id="genre-filter">
-              <option value="">All genres</option>${[...new Set(tracks.map((item) => item.type))].map((genre) => `<option>${genre}</option>`).join('')}
-            </select></label>
-          </div>
-          <div class="table-wrap"><table>
-            <thead><tr><th scope="col">Track</th><th scope="col">Tempo</th><th scope="col">Key</th><th scope="col">Length</th></tr></thead>
-            <tbody id="track-rows"></tbody>
-          </table></div>
-          <p id="library-count" role="status" class="panel-note"></p>
-        </section>
-        <section class="panel collection-inspector" aria-label="Listening desk">
-          ${panel('Listening desk', 'Selected track')}
-          <div id="library-detail" class="inside"></div>
-          <div class="panel-actions"><button id="open-deck" class="control primary">Open in DJ Preparation ${icon('arrow')}</button></div>
-          <div id="library-order" class="listening-order inside"></div>
-        </section>
-      </div>`;
+    return `<div class="library-workspace">
+      ${page('library', 'Library', 'Browse releases, build a demo queue, or open a track in DJ Preparation.', {
+        label: 'Demo collection', name: 'Night Transit Session', detail: `${tracks.length} tracks · ${Object.keys(albums).length} releases`,
+      }, '<a class="listening-jump" href="#listening-desk">Go to Now Playing</a>')}
+      <div class="library-grid">
+        <aside class="collection-rail">
+          <nav aria-label="Library collection">
+            <div id="playlist-filters">
+              <h2 class="eyebrow">Collection</h2>
+              ${playlistButton(playlists[0])}
+              <h2 class="eyebrow">Playlists</h2>
+              <div class="collection-playlists" role="group" aria-label="Playlists">
+                ${playlists.slice(1).map(playlistButton).join('')}
+              </div>
+            </div>
+          </nav>
+          <button type="button" id="queue-source" class="control">Use as demo queue</button>
+          <p class="collection-note">Browsing does not change the demo queue.</p>
+        </aside>
+        <div class="library-content">
+          <section class="album-shelf" aria-labelledby="album-title">
+            <div id="album-filters">
+              <header class="browse-heading">
+                <div><p class="eyebrow">Release browser</p><h2 id="album-title">Albums</h2></div>
+                <button type="button" class="control" data-album="" aria-pressed="${!library.album}">All albums</button>
+              </header>
+              <ul id="album-sleeves" class="album-sleeves"></ul>
+            </div>
+          </section>
+          <section class="panel library-panel" aria-labelledby="collection-title">
+            <header class="panel-head"><h2 id="collection-title">All tracks</h2><span id="library-count" role="status"></span></header>
+            <div class="filter-bar">
+              <label class="filter-field" for="track-search"><span>Search tracks</span><span class="search-input">${icon('search')}<input id="track-search" type="search" placeholder="Title, artist, or key"></span></label>
+              <label class="filter-field" for="genre-filter"><span>Genre</span><select id="genre-filter">
+                <option value="">All genres</option>${[...new Set(tracks.map(({ type }) => type))].map((genre) => `<option>${genre}</option>`).join('')}
+              </select></label>
+            </div>
+            <div class="table-wrap"><table>
+              <thead><tr><th scope="col">Track</th><th scope="col">Tempo</th><th scope="col">Key</th><th scope="col">Length</th></tr></thead>
+              <tbody id="track-rows"></tbody>
+            </table></div>
+          </section>
+        </div>
+      </div>
+    </div>`;
   }
 
   function selectTrack(index) {
-    if (trackIndex === index) return;
+    if (!tracks[index] || trackIndex === index) return false;
     trackIndex = index;
     Object.assign(dj, { time: 0, cue: -1, loop: null, zoom: 1, view: { start: 0, end: track().duration } });
+    return true;
+  }
+
+  function renderAlbumShelf() {
+    const available = new Set(library.playlist.items.map(({ album }) => album));
+    $('#album-sleeves').innerHTML = Object.entries(albums)
+      .filter(([id]) => available.has(id))
+      .map(([id, { name, artist, year, code }]) => `<li>
+        <button type="button" class="album-choice" data-album="${id}" aria-pressed="${library.album === id}">
+          <span class="album-cover">${sleeve(id)}<small aria-hidden="true">${code}</small></span>
+          <strong>${name}</strong><span>${artist} · ${year}</span>
+        </button></li>`).join('');
+    $('[data-album=""]').setAttribute('aria-pressed', !library.album);
+  }
+
+  function renderTrackRows() {
+    const { items, name } = library.playlist;
+    const scoped = library.album ? items.filter(({ album }) => album === library.album) : items;
+    const matches = filterTracks(scoped, library.query).filter(({ type }) => !library.genre || type === library.genre);
+    $('#collection-title').textContent = library.album ? albums[library.album].name : name;
+    $('#track-rows').innerHTML = matches.length ? matches.map((item) => {
+      const index = tracks.indexOf(item);
+      const selected = index === trackIndex;
+      return `<tr class="${selected ? 'selected' : ''}"><td>
+        <button type="button" class="track-choice" data-track="${index}" aria-pressed="${selected}">
+          ${sleeve(item.album)}<span><strong>${item.title}</strong><small>${item.artist} · ${item.type}</small></span>
+        </button>
+        </td><td>${item.bpm}</td><td><span class="key-value">${item.key}</span></td><td>${time(item.duration)}</td></tr>`;
+    }).join('') : '<tr><td colspan="4" class="empty">No matching tracks. Clear search or change the filters.</td></tr>';
+    $('#library-count').textContent = `${matches.length} of ${scoped.length} tracks`;
   }
 
   function bindLibrary() {
     const search = $('#track-search');
     const genre = $('#genre-filter');
+    const queueButton = $('#queue-source');
     search.value = library.query;
     genre.value = library.genre;
 
-    function drawTracks() {
-      const { items, name } = library.playlist;
-      const matches = filterTracks(items, library.query).filter((item) => !library.genre || item.type === library.genre);
-      $('#collection-title').textContent = name;
-      $('#track-rows').innerHTML = matches.length ? matches.map((item) => {
-        const index = tracks.indexOf(item);
-        return `<tr class="${index === trackIndex ? 'selected' : ''}"><td>
-          <button class="track-choice" data-track="${index}" aria-pressed="${index === trackIndex}">
-            ${recordArt(item)}<span><strong>${item.title}</strong><small>${item.artist} · ${item.type}</small></span>
-          </button>
-          </td><td>${item.bpm}</td><td><span class="key-value">${item.key}</span></td><td>${time(item.duration)}</td></tr>`;
-      }).join('') : '<tr><td colspan="4" class="empty">No matching tracks. Clear the search or choose another genre.</td></tr>';
-      $('#library-count').textContent = `${matches.length} of ${items.length} tracks · ${name}`;
+    function updateQueueButton() {
+      const name = library.playlist.name;
+      queueButton.textContent = library.playlist === queueSource ? `${name} is queued` : `Queue ${name.toLowerCase()}`;
+      queueButton.setAttribute('aria-disabled', library.playlist === queueSource);
     }
 
-    function drawListeningDesk() {
-      const item = track();
-      $('#library-detail').innerHTML = `<div class="listening-track">${recordArt(item)}
-        <div><h3>${item.title}</h3><p>${item.artist} · ${item.type}</p></div></div>
-        <div class="thumbnail-wave">${waveform({ seed: item.seed, size: 210 })}</div>
-        <dl class="data-lines"><div><dt>Tempo</dt><dd>${item.bpm} BPM</dd></div>
-        <div><dt>Key</dt><dd>${item.key}</dd></div><div><dt>Length</dt><dd>${time(item.duration)}</dd></div></dl>`;
-
-      const { id, items, name } = library.playlist;
-      const position = items.indexOf(item);
-      const next = position < 0 ? [] : items.slice(position + 1, position + 3);
-      $('#library-order').innerHTML = `<div><h3>${id === 'all' ? 'Next in collection' : 'Next in playlist'}</h3>
-        <p class="order-note">Order preview · no playback</p></div>
-        ${next.length ? `<ol>${next.map((entry) => `
-          <li><div class="order-entry">
-            <span><strong>${entry.title}</strong><small>${entry.artist}</small></span>
-            <time datetime="PT${entry.duration}S">${time(entry.duration)}</time>
-          </div></li>`).join('')}</ol>` :
-          `<p>${position < 0 ? `The selected track is not in ${name}.` : 'No tracks follow this selection.'}</p>`}`;
-    }
-    search.addEventListener('input', () => { library.query = search.value; drawTracks(); });
-    genre.addEventListener('change', () => { library.genre = genre.value; drawTracks(); });
+    search.addEventListener('input', () => { library.query = search.value; renderTrackRows(); });
+    genre.addEventListener('change', () => { library.genre = genre.value; renderTrackRows(); });
     $('#playlist-filters').addEventListener('click', (event) => {
-      const nextId = event.target.closest('[data-playlist]')?.dataset.playlist;
-      const nextPlaylist = playlists.find(({ id }) => id === nextId);
-      if (!nextPlaylist || nextPlaylist === library.playlist) return;
-      library.playlist = nextPlaylist;
-      $$('[data-playlist]').forEach((choice) => choice.setAttribute('aria-pressed', choice.dataset.playlist === nextId));
-      drawTracks();
-      drawListeningDesk();
+      const id = event.target.closest('[data-playlist]')?.dataset.playlist;
+      const playlist = playlists.find((entry) => entry.id === id);
+      if (!playlist || playlist === library.playlist) return;
+      library.playlist = playlist;
+      library.album = '';
+      $$('[data-playlist]').forEach((choice) => choice.setAttribute('aria-pressed', choice.dataset.playlist === id));
+      renderAlbumShelf();
+      renderTrackRows();
+      updateQueueButton();
+    });
+    $('#album-filters').addEventListener('click', (event) => {
+      const button = event.target.closest('[data-album]');
+      if (!button) return;
+      library.album = button.dataset.album;
+      $$('[data-album]').forEach((choice) => choice.setAttribute('aria-pressed', choice.dataset.album === library.album));
+      renderTrackRows();
     });
     $('#track-rows').addEventListener('click', (event) => {
       const button = event.target.closest('[data-track]');
-      if (!button) return;
-      selectTrack(Number(button.dataset.track));
-      drawTracks();
-      drawListeningDesk();
-      $(`[data-track="${trackIndex}"]`).focus();
+      if (!button || !selectTrack(Number(button.dataset.track))) return;
+      renderTrackRows();
+      renderListeningDesk(true);
+      $(`[data-track="${trackIndex}"]`).focus({ preventScroll: true });
     });
-    $('#open-deck').addEventListener('click', () => { location.hash = 'dj-preparation'; });
-    drawTracks();
-    drawListeningDesk();
+    queueButton.addEventListener('click', () => {
+      if (queueSource === library.playlist) return;
+      queueSource = library.playlist;
+      updateQueueButton();
+      $('#queue-details', desk).open = true;
+      renderListeningDesk(true);
+    });
+    renderAlbumShelf();
+    renderTrackRows();
+    updateQueueButton();
   }
 
   function restorationPage() {
@@ -756,8 +848,8 @@
 
   function navigate(moveFocus = false) {
     const hash = location.hash.slice(1);
-    if (hash === 'workspace' && active) return;
-    const route = Object.hasOwn(routes, hash) ? hash : 'dj-preparation';
+    if (active && (hash === 'workspace' || hash === 'listening-desk')) return;
+    const route = Object.hasOwn(routes, hash) ? hash : 'library';
     if (route === active) return;
     if (active === 'dj-preparation') stop();
     cleanUp?.();
@@ -768,6 +860,10 @@
         footer.textContent = link.textContent.trim();
       } else link.removeAttribute('aria-current');
     }
+    const showLibrary = route === 'library';
+    desk.setAttribute('data-layout', showLibrary ? 'expanded' : 'compact');
+    $('#queue-details', desk).open = showLibrary;
+    $('#open-deck', desk).hidden = route === 'dj-preparation';
     const [view, bind] = routes[route];
     main.innerHTML = view();
     cleanUp = bind();
@@ -777,6 +873,8 @@
     }
   }
 
+  renderListeningDesk();
+  desk.hidden = false;
   window.addEventListener('hashchange', () => navigate(true));
   navigate();
 })();

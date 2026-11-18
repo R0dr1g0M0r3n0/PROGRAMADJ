@@ -18,39 +18,44 @@
         <path d="M6 16h4l3-7 5 14 3-7h5"/>
         <path d="M16 4v2m0 20v2" class="logo-tick"/>
       </svg>
-      <div><strong>Cross Music Editor</strong><span>Studio Workbench</span></div>
+      <div><strong>Cross Music Editor</strong><span>Collection &amp; editing</span></div>
     </div>
     <div class="top-meta">
-      <span class="project-label"><span>Collection</span> Night Transit Session</span>
+      <span class="project-label">Local studio workbench</span>
       <span class="demo-tag">Synthetic demo</span>
     </div>
   </header>
+  <nav class="workspace-switcher" aria-label="Workspaces">
+    <ul>
+      <li><a href="#library" data-workspace aria-current="page"><span class="nav-icon" aria-hidden="true"></span>Library</a></li>
+      <li><a href="#dj-preparation" data-workspace><span class="nav-icon" aria-hidden="true"></span>DJ Preparation</a></li>
+      <li><a href="#restoration" data-workspace><span class="nav-icon" aria-hidden="true"></span>Restoration</a></li>
+      <li><a href="#warp" data-workspace><span class="nav-icon" aria-hidden="true"></span>Warp</a></li>
+      <li><a href="#sample-repair" data-workspace><span class="nav-icon" aria-hidden="true"></span>Sample Repair</a></li>
+      <li><a href="#analysis" data-workspace><span class="nav-icon" aria-hidden="true"></span>Analysis</a></li>
+    </ul>
+  </nav>
   <div class="studio">
-    <aside class="rail">
-      <nav aria-label="Workspaces">
-        <p class="rail-label">Workspaces</p>
-        <ul>
-          <li><a href="#library" data-workspace><span class="nav-icon" aria-hidden="true"></span>Library</a></li>
-          <li><a href="#dj-preparation" data-workspace aria-current="page"><span class="nav-icon" aria-hidden="true"></span>DJ Preparation</a></li>
-          <li><a href="#restoration" data-workspace><span class="nav-icon" aria-hidden="true"></span>Restoration</a></li>
-          <li><a href="#warp" data-workspace><span class="nav-icon" aria-hidden="true"></span>Warp</a></li>
-          <li><a href="#sample-repair" data-workspace><span class="nav-icon" aria-hidden="true"></span>Sample Repair</a></li>
-          <li><a href="#analysis" data-workspace><span class="nav-icon" aria-hidden="true"></span>Analysis</a></li>
-        </ul>
-      </nav>
-      <div class="rail-bottom">
-        <span class="rail-label">Session source</span>
-        <strong>Synthetic collection</strong>
-        <span>Demo data only. No audio playback or processing.</span>
-      </div>
-    </aside>
     <main id="workspace" tabindex="-1">
       <noscript>Enable JavaScript to try the local studio demo.</noscript>
     </main>
+    <aside id="listening-desk" class="listening-desk" aria-labelledby="listening-title" tabindex="-1" hidden>
+      <div class="listening-current">
+        <h2 id="listening-title">Now Playing</h2>
+        <p class="listening-disclaimer">Demo · no playback</p>
+        <div id="listening-track" class="listening-track"></div>
+        <a id="open-deck" class="control primary" href="#dj-preparation">Open in DJ Preparation</a>
+      </div>
+      <details id="queue-details" class="queue-details">
+        <summary><strong>Demo queue</strong><span id="queue-summary"></span></summary>
+        <div id="demo-queue" class="demo-queue"></div>
+      </details>
+      <p id="listening-status" role="status" class="visually-hidden"></p>
+    </aside>
   </div>
   <footer class="statusbar">
     <span><i aria-hidden="true"></i> Offline prototype</span>
-    <span id="footer-context">DJ Preparation</span>
+    <span id="footer-context">Library</span>
     <span class="footer-end">UI DEMO <b>·</b> NO AUDIO ENGINE</span>
   </footer>
 </body>
