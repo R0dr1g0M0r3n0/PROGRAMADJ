@@ -83,6 +83,8 @@ Text descriptions and static concepts are insufficient for the user to judge scr
 - UI-4 browser verification: all six workspaces inspected at desktop and narrow widths; viewport checks 320–1440 px had no horizontal page overflow at default text size, no console errors or external requests. Verified navigation, focus, playlist/track selection, queue, and track handoff. Play only advances a synthetic demo timeline; no audio playback/processing.
 - UI-4 screenshots: `/tmp/cross-music-editor-ui4-before.png`, `/tmp/cross-music-editor-ui4-after.png`, `/tmp/cross-music-editor-ui4-390.png`, and contact sheets under `/tmp/cross-music-editor-ui4-modes/`.
 - UI-4 independent verifier: no blockers; low follow-ups are 2× text scaling causing 344 px page width at 320 px viewport (contain overflow within the table) and the queue live announcement omitting the “selected track outside queue” explanation. No screen-reader/cross-browser audit.
+- UI-4 work-unit commit: `b02e886db24e8980063f24a3205ee00b6c3f7bd9` (`feat(ui): redesign Cross Music Editor library layout`), local only; no push.
+- Current local preview was opened in Chrome and AppleScript confirmed the exact `file://` URL is loaded in the visible frontmost window.
 
 ## Next step
-Open `prototypes/ui-shell/index.html` locally and collect the user's visual feedback before deciding on native integration. The mockup does not play or process audio.
+Collect the user's visual feedback before deciding on native integration. The mockup does not play or process audio.
