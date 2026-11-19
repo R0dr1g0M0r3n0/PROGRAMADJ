@@ -38,6 +38,8 @@ target_link_libraries(AudioForgeBridge PUBLIC AudioForgeEngine "-framework Found
 
 add_executable(AudioForge MACOSX_BUNDLE
     App/AudioForgeApp.swift
+    App/PlaybackController.swift
+    App/PlaybackTimeline.swift
 )
 target_link_libraries(AudioForge PRIVATE AudioForgeBridge)
 set_target_properties(AudioForge PROPERTIES
@@ -56,6 +58,15 @@ if(BUILD_TESTING)
     )
     target_compile_options(AudioForgePlaybackTimelineTests PRIVATE -parse-as-library)
     add_test(NAME AudioForgePlaybackTimelineTests COMMAND AudioForgePlaybackTimelineTests)
+
+    add_executable(AudioForgePlaybackControllerTests
+        App/PlaybackController.swift
+        App/PlaybackTimeline.swift
+        Tests/Playback/playback_controller_test.swift
+    )
+    target_link_libraries(AudioForgePlaybackControllerTests PRIVATE "-framework AVFoundation")
+    target_compile_options(AudioForgePlaybackControllerTests PRIVATE -parse-as-library)
+    add_test(NAME AudioForgePlaybackControllerTests COMMAND AudioForgePlaybackControllerTests)
 
     add_executable(AudioForgeDJLibraryTests
         Tests/DJLibrary/library_boundary_smoke_test.cpp
