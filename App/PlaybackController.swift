@@ -12,32 +12,24 @@ final class PlaybackController: ObservableObject {
     @Published private(set) var selectionStart = 0.0
     @Published private(set) var selectionEnd = 0.0
 
-    private let engine = AVAudioEngine()
-    private let player = AVAudioPlayerNode()
+    private let output: PlaybackOutput
     private var file: AVAudioFile?
     private var timeline: PlaybackTimeline?
     private var scheduledStartFrame: UInt64 = 0
     private var scheduledEndFrame: UInt64 = 0
     private var playbackGeneration: UInt64 = 0
     private var securityScopeURL: URL?
-    private var configurationObserver: NSObjectProtocol?
 
-    init() {
-        engine.attach(player)
-        engine.connect(player, to: engine.mainMixerNode, format: nil)
-        configurationObserver = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange,
-            object: engine,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.handleOutputConfigurationChange() }
-        }
+    convenience init() {
+        self.init(output: AVFoundationPlaybackOutput())
+    }
+
+    init(output: PlaybackOutput) {
+        self.output = output
+        output.onConfigurationChange = { [weak self] in self?.handleOutputConfigurationChange() }
     }
 
     deinit {
-        if let configurationObserver {
-            NotificationCenter.default.removeObserver(configurationObserver)
-        }
         if let securityScopeURL {
             securityScopeURL.stopAccessingSecurityScopedResource()
         }
@@ -119,7 +111,7 @@ final class PlaybackController: ObservableObject {
     func pause() {
         refreshPosition()
         playbackGeneration &+= 1
-        player.pause()
+        output.pause()
         isPlaying = false
     }
 
@@ -131,7 +123,7 @@ final class PlaybackController: ObservableObject {
         case let .stopAtEnd(frame):
             currentTime = timeline.seconds(at: frame)
             playbackGeneration &+= 1
-            player.stop()
+            output.stop(shutdown: false)
             isPlaying = false
         case let .schedule(frame):
             currentTime = timeline.seconds(at: frame)
@@ -144,18 +136,13 @@ final class PlaybackController: ObservableObject {
     func cancel() {
         refreshPosition()
         playbackGeneration &+= 1
-        player.stop()
-        engine.stop()
+        output.stop(shutdown: true)
         isPlaying = false
     }
 
     func refreshPosition() {
-        guard isPlaying, let timeline,
-              let renderTime = player.lastRenderTime,
-              let playerTime = player.playerTime(forNodeTime: renderTime),
-              playerTime.sampleRate > 0 else { return }
-        let elapsed = max(0, Double(playerTime.sampleTime) / playerTime.sampleRate)
-        let position = timeline.seconds(at: scheduledStartFrame) + elapsed
+        guard isPlaying, let timeline, let elapsed = output.elapsedTime else { return }
+        let position = timeline.seconds(at: scheduledStartFrame) + max(0, elapsed)
         currentTime = min(position, timeline.seconds(at: scheduledEndFrame))
     }
 
@@ -163,7 +150,7 @@ final class PlaybackController: ObservableObject {
         guard let file, let timeline else { return }
         guard endFrame > startFrame else {
             playbackGeneration &+= 1
-            player.stop()
+            output.stop(shutdown: false)
             currentTime = timeline.seconds(at: endFrame)
             isPlaying = false
             return
@@ -177,25 +164,22 @@ final class PlaybackController: ObservableObject {
         do {
             playbackGeneration &+= 1
             let generation = playbackGeneration
-            player.stop()
-            if !engine.isRunning { try engine.start() }
+            output.stop(shutdown: false)
+            try output.start()
             scheduledStartFrame = startFrame
             scheduledEndFrame = endFrame
-            player.scheduleSegment(file, startingFrame: start, frameCount: count, at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-                Task { @MainActor in
-                    guard let self, self.playbackGeneration == generation else { return }
-                    self.currentTime = timeline.seconds(at: endFrame)
-                    self.playbackGeneration &+= 1
-                    self.player.stop()
-                    self.isPlaying = false
-                }
+            currentTime = timeline.seconds(at: startFrame)
+            output.play(file, from: start, count: count) { [weak self] in
+                guard let self, self.playbackGeneration == generation else { return }
+                self.currentTime = timeline.seconds(at: endFrame)
+                self.playbackGeneration &+= 1
+                self.output.stop(shutdown: false)
+                self.isPlaying = false
             }
-            player.play()
             isPlaying = true
             errorMessage = nil
         } catch {
-            player.stop()
-            engine.stop()
+            output.stop(shutdown: true)
             isPlaying = false
             errorMessage = "Audio output is unavailable: \(error.localizedDescription)"
         }
@@ -205,8 +189,7 @@ final class PlaybackController: ObservableObject {
         guard isPlaying else { return }
         refreshPosition()
         playbackGeneration &+= 1
-        player.stop()
-        engine.stop()
+        output.stop(shutdown: true)
         isPlaying = false
         errorMessage = "The audio device changed or became unavailable. Press Play to reconnect."
     }
@@ -229,6 +212,79 @@ final class PlaybackController: ObservableObject {
         selectionEnd = 0
         sourceName = nil
         errorMessage = nil
+    }
+}
+
+@MainActor
+protocol PlaybackOutput: AnyObject {
+    var onConfigurationChange: (() -> Void)? { get set }
+    var elapsedTime: Double? { get }
+
+    func start() throws
+    func play(
+        _ file: AVAudioFile,
+        from start: AVAudioFramePosition,
+        count: AVAudioFrameCount,
+        completion: @escaping @MainActor @Sendable () -> Void
+    )
+    func pause()
+    func stop(shutdown: Bool)
+}
+
+@MainActor
+private final class AVFoundationPlaybackOutput: PlaybackOutput {
+    var onConfigurationChange: (() -> Void)?
+
+    private let engine = AVAudioEngine()
+    private let player = AVAudioPlayerNode()
+    private var configurationObserver: NSObjectProtocol?
+
+    init() {
+        engine.attach(player)
+        engine.connect(player, to: engine.mainMixerNode, format: nil)
+        configurationObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.onConfigurationChange?() }
+        }
+    }
+
+    deinit {
+        if let configurationObserver {
+            NotificationCenter.default.removeObserver(configurationObserver)
+        }
+    }
+
+    var elapsedTime: Double? {
+        guard let renderTime = player.lastRenderTime,
+              let playerTime = player.playerTime(forNodeTime: renderTime),
+              playerTime.sampleRate > 0 else { return nil }
+        return Double(playerTime.sampleTime) / playerTime.sampleRate
+    }
+
+    func start() throws {
+        if !engine.isRunning { try engine.start() }
+    }
+
+    func play(
+        _ file: AVAudioFile,
+        from start: AVAudioFramePosition,
+        count: AVAudioFrameCount,
+        completion: @escaping @MainActor @Sendable () -> Void
+    ) {
+        player.scheduleSegment(file, startingFrame: start, frameCount: count, at: nil, completionCallbackType: .dataPlayedBack) { _ in
+            Task { @MainActor in completion() }
+        }
+        player.play()
+    }
+
+    func pause() { player.pause() }
+
+    func stop(shutdown: Bool) {
+        player.stop()
+        if shutdown { engine.stop() }
     }
 }
 
