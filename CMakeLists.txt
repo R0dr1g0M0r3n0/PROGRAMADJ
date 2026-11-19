@@ -50,6 +50,13 @@ set_target_properties(AudioForge PROPERTIES
 )
 
 if(BUILD_TESTING)
+    add_executable(AudioForgePlaybackTimelineTests
+        App/PlaybackTimeline.swift
+        Tests/Playback/playback_timeline_test.swift
+    )
+    target_compile_options(AudioForgePlaybackTimelineTests PRIVATE -parse-as-library)
+    add_test(NAME AudioForgePlaybackTimelineTests COMMAND AudioForgePlaybackTimelineTests)
+
     add_executable(AudioForgeDJLibraryTests
         Tests/DJLibrary/library_boundary_smoke_test.cpp
     )

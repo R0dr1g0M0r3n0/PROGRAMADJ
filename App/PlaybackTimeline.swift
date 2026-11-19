@@ -1,0 +1,70 @@
+import Foundation
+
+struct PlaybackFrameRange: Equatable {
+    let startFrame: UInt64
+    let endFrame: UInt64
+
+    var frameCount: UInt64 { endFrame - startFrame }
+}
+
+enum PlaybackSeekAction: Equatable {
+    case schedule(fromFrame: UInt64)
+    case stopAtEnd(frame: UInt64)
+}
+
+struct PlaybackTimeRange: Equatable {
+    let start: Double
+    let duration: Double
+}
+
+struct PlaybackTimeline: Equatable {
+    let frameCount: UInt64
+    let sampleRate: Double
+
+    init?(frameCount: UInt64, sampleRate: Double) {
+        guard frameCount > 0, sampleRate.isFinite, sampleRate > 0 else { return nil }
+        self.frameCount = frameCount
+        self.sampleRate = sampleRate
+    }
+
+    var duration: Double { Double(frameCount) / sampleRate }
+
+    func frame(at seconds: Double) -> UInt64 {
+        if seconds.isNaN { return 0 }
+        guard seconds.isFinite else { return seconds.sign == .minus ? 0 : frameCount }
+        let bounded = min(max(seconds, 0), duration)
+        return min(UInt64((bounded * sampleRate).rounded(.down)), frameCount)
+    }
+
+    func seconds(at frame: UInt64) -> Double {
+        Double(min(frame, frameCount)) / sampleRate
+    }
+
+    func fullTrackRange(fromSeconds seconds: Double) -> PlaybackFrameRange? {
+        let start = frame(at: seconds)
+        guard start < frameCount else { return nil }
+        return PlaybackFrameRange(startFrame: start, endFrame: frameCount)
+    }
+
+    func seekAction(at seconds: Double) -> PlaybackSeekAction {
+        let frame = frame(at: seconds)
+        return frame == frameCount ? .stopAtEnd(frame: frame) : .schedule(fromFrame: frame)
+    }
+
+    static func analysisViewport(playhead: Double, analysisDuration: Double, zoom: Double, sourceDuration: Double) -> PlaybackTimeRange {
+        let duration = sourceDuration.isFinite && sourceDuration > 0 ? sourceDuration : max(analysisDuration, 0.01)
+        let boundedAnalysisDuration = min(max(analysisDuration, 0.01), duration)
+        let boundedZoom = zoom.isFinite ? max(zoom, 1) : 1
+        let visibleDuration = min(duration, max(boundedAnalysisDuration / boundedZoom, min(0.01, duration)))
+        let boundedPlayhead = playhead.isFinite ? min(max(playhead, 0), duration) : 0
+        let start = min(max(0, boundedPlayhead - visibleDuration / 2), max(0, duration - visibleDuration))
+        return PlaybackTimeRange(start: start, duration: visibleDuration)
+    }
+
+    func selection(startSeconds: Double, endSeconds: Double) -> PlaybackFrameRange? {
+        let start = frame(at: startSeconds)
+        let end = frame(at: endSeconds)
+        guard end > start else { return nil }
+        return PlaybackFrameRange(startFrame: start, endFrame: end)
+    }
+}
