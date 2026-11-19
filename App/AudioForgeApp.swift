@@ -28,10 +28,10 @@ struct AudioForgeApp: App {
 }
 
 private struct AnalysisWorkbench: View {
+    @StateObject private var playback = PlaybackController()
     @State private var presentation: AnalysisPresentation?
     @State private var isLoading = false
     @State private var errorMessage: String?
-    @State private var selectedTime = 0.0
     @State private var zoom = 1.0
     @State private var importerPresented = false
 
@@ -39,6 +39,9 @@ private struct AnalysisWorkbench: View {
         VStack(spacing: 0) {
             header
             Divider().overlay(Color.white.opacity(0.08))
+            if let playbackError = playback.errorMessage {
+                playbackErrorBanner(playbackError)
+            }
             if let presentation {
                 analysisContent(presentation)
             } else if isLoading {
@@ -60,6 +63,12 @@ private struct AnalysisWorkbench: View {
                 load(url)
             case .failure(let error):
                 errorMessage = error.localizedDescription
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(40))
+                playback.refreshPosition()
             }
         }
     }
@@ -100,6 +109,9 @@ private struct AnalysisWorkbench: View {
                     Text("\(String(format: "%d", Int(data.sampleRate))) Hz  ·  \(data.fftSize)-point DFT  ·  \(data.frameStarts.count) sampled windows")
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.7))
+                    Text("Analysis covers the first \(timeLabel(data.duration)); playback spans \(timeLabel(playback.duration)).")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.5))
                 }
                 Spacer()
                 HStack(spacing: 8) {
@@ -131,17 +143,79 @@ private struct AnalysisWorkbench: View {
 
             HStack(spacing: 12) {
                 Text("POSITION").font(.system(size: 10, weight: .bold, design: .rounded)).tracking(1.2).foregroundStyle(.white.opacity(0.55))
-                Slider(value: $selectedTime, in: 0...max(data.duration, 0.001))
-                    .accessibilityLabel("Analysis time position")
-                Text(timeLabel(selectedTime)).font(.system(size: 11, design: .monospaced)).frame(width: 72, alignment: .trailing)
+                Slider(value: Binding(get: { playback.currentTime }, set: { playback.seek(to: $0) }), in: 0...max(playback.duration, 0.001))
+                    .accessibilityLabel("Full-track playback position")
+                Text(timeLabel(playback.currentTime)).font(.system(size: 11, design: .monospaced)).frame(width: 72, alignment: .trailing)
             }
             .tint(.cyan)
+            transportControls
             Text("Waveform is a peak envelope from source samples. Spectrum uses \(data.frameStarts.count) bounded DFT windows across the displayed audio.")
                 .font(.system(size: 11))
                 .foregroundStyle(.white.opacity(0.53))
         }
         .padding(24)
-        .onChange(of: data.duration) { _, duration in selectedTime = min(selectedTime, duration) }
+    }
+
+    private func playbackErrorBanner(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .accessibilityHidden(true)
+            Text(message)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(Color.orange)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange.opacity(0.3), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Playback error: \(message)")
+        .padding(.horizontal, 24)
+        .padding(.vertical, 8)
+    }
+
+    private var transportControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Button { playback.isPlaying ? playback.pause() : playback.play() } label: {
+                    Label(playback.isPlaying ? "Pause" : "Play", systemImage: playback.isPlaying ? "pause.fill" : "play.fill")
+                }
+                .keyboardShortcut(.space, modifiers: [])
+                .accessibilityLabel(playback.isPlaying ? "Pause playback" : "Play audio")
+                .disabled(playback.sourceName == nil)
+                Button { playback.cancel() } label: {
+                    Label("Stop", systemImage: "stop.fill")
+                }
+                .accessibilityLabel("Stop playback")
+                .disabled(playback.sourceName == nil || !playback.isPlaying)
+                Button { playback.auditionSelection() } label: {
+                    Label("Audition selection", systemImage: "scope")
+                }
+                .accessibilityHint("Plays only the selected timeline range")
+                .disabled(playback.sourceName == nil)
+                Spacer()
+                Text(playback.sourceName ?? "No playback source")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .lineLimit(1)
+            }
+            HStack(spacing: 10) {
+                Text("IN").font(.system(size: 9, weight: .bold, design: .rounded)).foregroundStyle(.white.opacity(0.55))
+                Slider(value: Binding(get: { playback.selectionStart }, set: { playback.setSelectionStart($0) }), in: 0...max(playback.duration, 0.001))
+                    .accessibilityLabel("Selection start")
+                Text(timeLabel(playback.selectionStart)).font(.system(size: 10, design: .monospaced)).frame(width: 64, alignment: .trailing)
+                Text("OUT").font(.system(size: 9, weight: .bold, design: .rounded)).foregroundStyle(.white.opacity(0.55))
+                Slider(value: Binding(get: { playback.selectionEnd }, set: { playback.setSelectionEnd($0) }), in: 0...max(playback.duration, 0.001))
+                    .accessibilityLabel("Selection end")
+                Text(timeLabel(playback.selectionEnd)).font(.system(size: 10, design: .monospaced)).frame(width: 64, alignment: .trailing)
+            }
+            .tint(.orange)
+        }
+        .buttonStyle(.bordered)
+        .padding(.top, 4)
     }
 
     private func waveformCanvas(_ data: AnalysisPresentation) -> some View {
@@ -162,10 +236,16 @@ private struct AnalysisWorkbench: View {
                 envelope.addLine(to: CGPoint(x: x, y: mid + amplitude))
             }
             context.stroke(envelope, with: .color(Color.cyan.opacity(0.9)), lineWidth: 1)
+            let selectionLeft = max(0, (playback.selectionStart - start) / visibleDuration * size.width)
+            let selectionRight = min(size.width, (playback.selectionEnd - start) / visibleDuration * size.width)
+            if selectionRight > selectionLeft {
+                let selectionRect = CGRect(x: selectionLeft, y: 0, width: selectionRight - selectionLeft, height: size.height)
+                context.fill(Path(selectionRect), with: .color(Color.orange.opacity(0.12)))
+            }
             drawPlayhead(in: &context, size: size, data: data, start: start, duration: visibleDuration)
         }
         .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
-        .accessibilityLabel("Sample-derived audio waveform")
+        .accessibilityLabel("Sample-derived audio waveform. Analysis covers the first \(timeLabel(data.duration)) of \(timeLabel(playback.duration)) playback.")
     }
 
     private func spectrogramCanvas(_ data: AnalysisPresentation) -> some View {
@@ -194,7 +274,7 @@ private struct AnalysisWorkbench: View {
             drawPlayhead(in: &context, size: size, data: data, start: start, duration: visibleDuration)
         }
         .clipShape(RoundedRectangle(cornerRadius: 8))
-        .accessibilityLabel("Calibrated frequency spectrum over time")
+        .accessibilityLabel("Calibrated frequency spectrum over time. Analysis covers the first \(timeLabel(data.duration)) of \(timeLabel(playback.duration)) playback.")
     }
 
     private func frequencyAxis(_ nyquist: Double) -> some View {
@@ -244,7 +324,7 @@ private struct AnalysisWorkbench: View {
         HStack {
             Text("ENGINE API \(AudioForgeBridge.engineVersion())")
             Spacer()
-            Text("ANALYSIS ONLY · NO PLAYBACK")
+            Text("FULL-SOURCE PLAYBACK · ANALYSIS SUMMARY")
         }
         .font(.system(size: 9, weight: .medium, design: .monospaced)).tracking(0.8)
         .foregroundStyle(.white.opacity(0.38))
@@ -257,7 +337,7 @@ private struct AnalysisWorkbench: View {
     }
 
     private func drawPlayhead(in context: inout GraphicsContext, size: CGSize, data: AnalysisPresentation, start: Double, duration: Double) {
-        let x = (selectedTime - start) / duration * size.width
+        let x = (playback.currentTime - start) / duration * size.width
         guard x >= 0, x <= size.width else { return }
         var line = Path()
         line.move(to: CGPoint(x: x, y: 0))
@@ -266,9 +346,13 @@ private struct AnalysisWorkbench: View {
     }
 
     private func visibleRange(_ data: AnalysisPresentation) -> (Double, Double) {
-        let visibleDuration = max(data.duration / zoom, min(0.01, data.duration))
-        let start = min(max(0, selectedTime - visibleDuration / 2), max(0, data.duration - visibleDuration))
-        return (start, max(visibleDuration, 0.001))
+        let viewport = PlaybackTimeline.analysisViewport(
+            playhead: playback.currentTime,
+            analysisDuration: data.duration,
+            zoom: zoom,
+            sourceDuration: playback.duration
+        )
+        return (viewport.start, viewport.duration)
     }
 
     private func frequencyLabel(_ frequency: Double) -> String {
@@ -283,13 +367,17 @@ private struct AnalysisWorkbench: View {
         isLoading = true
         errorMessage = nil
         presentation = nil
+        do {
+            try playback.load(url)
+        } catch {
+            playback.reportLoadFailure(error)
+        }
         Task {
             do {
                 let result = try await Task.detached(priority: .userInitiated) {
                     try Self.prepareAnalysis(from: url)
                 }.value
                 presentation = result
-                selectedTime = 0
             } catch {
                 errorMessage = error.localizedDescription
             }
