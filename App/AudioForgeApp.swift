@@ -44,6 +44,7 @@ private struct AnalysisWorkbench: View {
     @State private var zoom = 1.0
     @State private var importerPresented = false
     @State private var sampleWindow: SamplePCMWindow?
+    @State private var sampleWindowViewportState = SampleWindowViewportState()
     @State private var hoveredSampleFrame: UInt64?
     @State private var sampleWindowRequestID: UUID?
 
@@ -260,19 +261,25 @@ private struct AnalysisWorkbench: View {
                     context.stroke(center, with: .color(.white.opacity(0.12)), lineWidth: 1)
                     let (start, visibleDuration) = visibleRange(data)
                     if let sampleWindow,
+                       sampleWindowViewportState.canRenderCachedWindow,
+                       let requestedRange = sampleWindowViewportState.requestedRange,
                        let sourceTimeline = PlaybackTimeline(frameCount: playback.sourceFrameCount, sampleRate: Double(data.sampleRate)),
-                       let viewport = SampleViewport(frameCount: sourceTimeline.frameCount, startFrame: sampleWindow.startFrame, endFrame: sampleWindow.endFrame) {
+                       let viewport = SampleViewport(frameCount: sourceTimeline.frameCount, startFrame: requestedRange.startFrame, endFrame: requestedRange.endFrame) {
                         var samplesPath = Path()
-                        for (offset, sample) in sampleWindow.samples.enumerated() {
-                            let frame = sampleWindow.startFrame + UInt64(offset)
+                        for frame in requestedRange.startFrame..<requestedRange.endFrame {
+                            let offset = Int(frame - sampleWindow.startFrame)
+                            guard sampleWindow.samples.indices.contains(offset) else { continue }
+                            let sample = sampleWindow.samples[offset]
                             guard let x = viewport.pixelX(forFrame: frame, width: Double(size.width)) else { continue }
                             let y = mid - CGFloat(max(-1, min(1, sample))) * size.height * 0.44
-                            if offset == 0 { samplesPath.move(to: CGPoint(x: x, y: y)) }
+                            if frame == requestedRange.startFrame { samplesPath.move(to: CGPoint(x: x, y: y)) }
                             else { samplesPath.addLine(to: CGPoint(x: x, y: y)) }
                         }
                         context.stroke(samplesPath, with: .color(Color.cyan.opacity(0.96)), lineWidth: 1.25)
-                        for (offset, sample) in sampleWindow.samples.enumerated() {
-                            let frame = sampleWindow.startFrame + UInt64(offset)
+                        for frame in requestedRange.startFrame..<requestedRange.endFrame {
+                            let offset = Int(frame - sampleWindow.startFrame)
+                            guard sampleWindow.samples.indices.contains(offset) else { continue }
+                            let sample = sampleWindow.samples[offset]
                             guard let x = viewport.pixelX(forFrame: frame, width: Double(size.width)) else { continue }
                             let y = mid - CGFloat(max(-1, min(1, sample))) * size.height * 0.44
                             var stem = Path()
@@ -299,7 +306,7 @@ private struct AnalysisWorkbench: View {
                     }
                     drawPlayhead(in: &context, size: size, data: data, start: start, duration: visibleDuration)
                 }
-                if let hoveredSampleFrame, sampleWindow != nil {
+                if let hoveredSampleFrame, sampleWindowViewportState.canRenderCachedWindow {
                     Text("FRAME \(hoveredSampleFrame)")
                         .font(.system(size: 9, weight: .medium, design: .monospaced))
                         .foregroundStyle(.white.opacity(0.85))
@@ -312,9 +319,11 @@ private struct AnalysisWorkbench: View {
             }
             .contentShape(Rectangle())
             .onContinuousHover { phase in
-                guard let sampleWindow,
+                guard sampleWindowViewportState.canRenderCachedWindow,
+                      let requestedRange = sampleWindowViewportState.requestedRange,
+                      let sampleWindow,
                       let timeline = PlaybackTimeline(frameCount: playback.sourceFrameCount, sampleRate: Double(sampleWindow.sampleRate)),
-                      let viewport = SampleViewport(frameCount: timeline.frameCount, startFrame: sampleWindow.startFrame, endFrame: sampleWindow.endFrame) else {
+                      let viewport = SampleViewport(frameCount: timeline.frameCount, startFrame: requestedRange.startFrame, endFrame: requestedRange.endFrame) else {
                     hoveredSampleFrame = nil
                     return
                 }
@@ -428,8 +437,10 @@ private struct AnalysisWorkbench: View {
     }
 
     private func visibleRange(_ data: AnalysisPresentation) -> (Double, Double) {
-        if let sampleWindow {
-            return (Double(sampleWindow.startFrame) / sampleWindow.sampleRate, Double(sampleWindow.samples.count) / sampleWindow.sampleRate)
+        if sampleWindowViewportState.canRenderCachedWindow,
+           let requestedRange = sampleWindowViewportState.requestedRange,
+           let sampleWindow {
+            return (Double(requestedRange.startFrame) / sampleWindow.sampleRate, Double(requestedRange.frameCount) / sampleWindow.sampleRate)
         }
         return analysisVisibleRange(data)
     }
@@ -453,6 +464,10 @@ private struct AnalysisWorkbench: View {
     }
 
     private func load(_ url: URL) {
+        sampleWindowRequestID = nil
+        sampleWindow = nil
+        sampleWindowViewportState.clear()
+        hoveredSampleFrame = nil
         isLoading = true
         errorMessage = nil
         presentation = nil
@@ -533,11 +548,16 @@ private struct AnalysisWorkbench: View {
         let endFrame = timeline.frame(at: startSeconds + duration)
         guard endFrame > startFrame, endFrame - startFrame <= 8192 else {
             sampleWindow = nil
+            sampleWindowViewportState.clear()
             hoveredSampleFrame = nil
             sampleWindowRequestID = nil
             return
         }
-        if let sampleWindow, startFrame >= sampleWindow.startFrame, endFrame <= sampleWindow.endFrame { return }
+        let requestedRange = PlaybackFrameRange(startFrame: startFrame, endFrame: endFrame)
+        if sampleWindowViewportState.request(sourceURL: data.sourceURL, range: requestedRange) {
+            sampleWindowRequestID = nil
+            return
+        }
         let requestID = UUID()
         sampleWindowRequestID = requestID
         Task {
@@ -547,6 +567,10 @@ private struct AnalysisWorkbench: View {
                 }.value
                 guard sampleWindowRequestID == requestID else { return }
                 sampleWindow = loaded
+                sampleWindowViewportState.installCache(
+                    sourceURL: data.sourceURL,
+                    range: PlaybackFrameRange(startFrame: loaded.startFrame, endFrame: loaded.startFrame + UInt64(loaded.samples.count))
+                )
                 sampleWindowRequestID = nil
             } catch {
                 guard sampleWindowRequestID == requestID else { return }

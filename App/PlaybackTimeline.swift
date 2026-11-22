@@ -50,6 +50,45 @@ struct SampleViewport: Equatable {
     }
 }
 
+struct SampleWindowViewportState: Equatable {
+    private(set) var requestedSourceURL: URL? = nil
+    private(set) var requestedRange: PlaybackFrameRange? = nil
+    private(set) var cachedSourceURL: URL? = nil
+    private(set) var cachedRange: PlaybackFrameRange? = nil
+
+    var canRenderCachedWindow: Bool {
+        guard requestedSourceURL == cachedSourceURL,
+              let requestedRange,
+              let cachedRange else { return false }
+        return requestedRange.startFrame >= cachedRange.startFrame
+            && requestedRange.endFrame <= cachedRange.endFrame
+    }
+
+    @discardableResult
+    mutating func request(sourceURL: URL, range: PlaybackFrameRange) -> Bool {
+        requestedSourceURL = sourceURL
+        requestedRange = range
+        guard cachedSourceURL == sourceURL else {
+            cachedSourceURL = nil
+            cachedRange = nil
+            return false
+        }
+        return canRenderCachedWindow
+    }
+
+    mutating func installCache(sourceURL: URL, range: PlaybackFrameRange) {
+        cachedSourceURL = sourceURL
+        cachedRange = range
+    }
+
+    mutating func clear() {
+        requestedSourceURL = nil
+        requestedRange = nil
+        cachedSourceURL = nil
+        cachedRange = nil
+    }
+}
+
 struct PlaybackTimeline: Equatable {
     let frameCount: UInt64
     let sampleRate: Double

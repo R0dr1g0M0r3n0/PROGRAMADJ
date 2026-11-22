@@ -1,3 +1,5 @@
+import Foundation
+
 @main
 enum PlaybackTimelineTests {
     static func main() {
@@ -5,6 +7,8 @@ enum PlaybackTimelineTests {
         testSampleViewportMapsPixelsToBoundedFrames()
         testSampleViewportMapsFramesToPixelCenters()
         testSampleViewportRejectsInvalidGeometryAndInvisibleFrames()
+        testRequestedViewportMovesInsideCachedSampleWindow()
+        testChangingSampleSourceInvalidatesCachedWindow()
         testSecondsClampToCompleteSourceBounds()
         testNonFiniteSeekUsesSafeTimelineBoundary()
         testSelectionUsesHalfOpenFrameRanges()
@@ -45,6 +49,31 @@ enum PlaybackTimelineTests {
         expect(viewport.frame(atPixelX: .nan, width: 100) == nil, "non-finite pixel coordinates must be rejected")
         expect(viewport.frame(atPixelX: 10, width: 0) == nil, "zero-width viewports must be rejected")
         expect(viewport.pixelX(forFrame: 19, width: 100) == nil, "frames before the viewport must not produce hit positions")
+    }
+
+    private static func testRequestedViewportMovesInsideCachedSampleWindow() {
+        let source = URL(fileURLWithPath: "/audio/track-a.wav")
+        var state = SampleWindowViewportState()
+        state.installCache(sourceURL: source, range: PlaybackFrameRange(startFrame: 100, endFrame: 200))
+
+        let requested = PlaybackFrameRange(startFrame: 125, endFrame: 150)
+        let canReuse = state.request(sourceURL: source, range: requested)
+
+        expect(canReuse, "a requested subrange of the same source cache should not trigger another PCM read")
+        expect(state.requestedRange == requested, "the visible range must update to the new request, not remain at cached bounds")
+        expect(state.canRenderCachedWindow, "the cached window should render when it covers the requested range")
+    }
+
+    private static func testChangingSampleSourceInvalidatesCachedWindow() {
+        let originalSource = URL(fileURLWithPath: "/audio/track-a.wav")
+        let nextSource = URL(fileURLWithPath: "/audio/track-b.wav")
+        var state = SampleWindowViewportState()
+        state.installCache(sourceURL: originalSource, range: PlaybackFrameRange(startFrame: 100, endFrame: 200))
+
+        let canReuse = state.request(sourceURL: nextSource, range: PlaybackFrameRange(startFrame: 100, endFrame: 150))
+
+        expect(!canReuse, "a cache from another source URL must never satisfy the requested PCM window")
+        expect(!state.canRenderCachedWindow, "samples from the previous source must not remain renderable after a source switch")
     }
 
     private static func testSecondsClampToCompleteSourceBounds() {
