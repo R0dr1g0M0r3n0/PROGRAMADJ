@@ -76,6 +76,59 @@ AudioForgeStatus validate_time_transform(
     return AUDIOFORGE_STATUS_OK;
 }
 
+bool ranges_overlap(const void* first, size_t first_size,
+                    const void* second, size_t second_size);
+
+AudioForgeStatus validate_sample_edit(
+    const AudioForgeAudioBuffer* input,
+    uint64_t start_frame,
+    uint64_t end_frame,
+    uint32_t channel_index,
+    AudioForgeAudioBufferOutput* output) {
+    if (audioforge_audio_buffer_validate(input) != AUDIOFORGE_STATUS_OK ||
+        output == nullptr || output->struct_size < sizeof(*output) ||
+        output->reserved != 0 || output->channel_count != input->channel_count ||
+        output->sample_rate != input->sample_rate ||
+        output->frame_capacity < input->frame_count ||
+        (input->frame_count != 0 && output->samples == nullptr) ||
+        start_frame >= end_frame || end_frame > input->frame_count ||
+        channel_index >= input->channel_count ||
+        input->frame_count * input->channel_count >
+            std::numeric_limits<size_t>::max() / sizeof(float)) {
+        return AUDIOFORGE_STATUS_INVALID_ARGUMENT;
+    }
+
+    const size_t sample_bytes = static_cast<size_t>(
+        input->frame_count * input->channel_count) * sizeof(float);
+    if (ranges_overlap(input->samples, sample_bytes, output->samples,
+                       sample_bytes)) {
+        return AUDIOFORGE_STATUS_INVALID_ARGUMENT;
+    }
+    return AUDIOFORGE_STATUS_OK;
+}
+
+AudioForgeStatus sample_edit_copy_and_prepare(
+    const AudioForgeAudioBuffer* input,
+    uint64_t start_frame,
+    uint64_t end_frame,
+    uint32_t channel_index,
+    AudioForgeAudioBufferOutput* output) {
+    const AudioForgeStatus validation = validate_sample_edit(
+        input, start_frame, end_frame, channel_index, output);
+    if (validation != AUDIOFORGE_STATUS_OK) {
+        return validation;
+    }
+
+    const size_t sample_count = static_cast<size_t>(
+        input->frame_count * input->channel_count);
+    if (sample_count != 0) {
+        std::memcpy(output->samples, input->samples,
+                    sample_count * sizeof(float));
+    }
+    output->frame_count = input->frame_count;
+    return AUDIOFORGE_STATUS_OK;
+}
+
 void clear_output(const AudioForgeProcessRequest* request) {
     if (request == nullptr ||
         request->struct_size < sizeof(AudioForgeProcessRequest) ||
@@ -346,6 +399,66 @@ extern "C" AudioForgeStatus audioforge_gain_apply(
         output->samples[index] = input->samples[index] * gain;
     }
     output->frame_count = input->frame_count;
+    return AUDIOFORGE_STATUS_OK;
+}
+
+extern "C" AudioForgeStatus audioforge_sample_edit_interpolate(
+    const AudioForgeAudioBuffer* input,
+    uint64_t start_frame,
+    uint64_t end_frame,
+    uint32_t channel_index,
+    AudioForgeAudioBufferOutput* output) {
+    if (start_frame == 0 || input == nullptr || end_frame >= input->frame_count) {
+        return AUDIOFORGE_STATUS_INVALID_ARGUMENT;
+    }
+    const AudioForgeStatus prepared = sample_edit_copy_and_prepare(
+        input, start_frame, end_frame, channel_index, output);
+    if (prepared != AUDIOFORGE_STATUS_OK) {
+        return prepared;
+    }
+
+    const double left_anchor = input->samples[
+        (start_frame - 1) * input->channel_count + channel_index];
+    const double right_anchor = input->samples[
+        end_frame * input->channel_count + channel_index];
+    const double span = static_cast<double>(end_frame - start_frame + 1);
+    for (uint64_t frame = start_frame; frame < end_frame; ++frame) {
+        const double fraction =
+            static_cast<double>(frame - start_frame + 1) / span;
+        const double interpolated =
+            left_anchor + (right_anchor - left_anchor) * fraction;
+        output->samples[frame * input->channel_count + channel_index] =
+            static_cast<float>(interpolated);
+    }
+    return AUDIOFORGE_STATUS_OK;
+}
+
+extern "C" AudioForgeStatus audioforge_sample_edit_smooth(
+    const AudioForgeAudioBuffer* input,
+    uint64_t start_frame,
+    uint64_t end_frame,
+    uint32_t channel_index,
+    AudioForgeAudioBufferOutput* output) {
+    const AudioForgeStatus prepared = sample_edit_copy_and_prepare(
+        input, start_frame, end_frame, channel_index, output);
+    if (prepared != AUDIOFORGE_STATUS_OK) {
+        return prepared;
+    }
+
+    for (uint64_t frame = start_frame; frame < end_frame; ++frame) {
+        const uint64_t previous_frame = frame == 0 ? 0 : frame - 1;
+        const uint64_t next_frame =
+            frame + 1 < input->frame_count ? frame + 1 : frame;
+        const size_t channel_offset = channel_index;
+        const double average = (
+            static_cast<double>(input->samples[
+                previous_frame * input->channel_count + channel_offset]) +
+            input->samples[frame * input->channel_count + channel_offset] +
+            input->samples[next_frame * input->channel_count + channel_offset]) /
+            3.0;
+        output->samples[frame * input->channel_count + channel_offset] =
+            static_cast<float>(average);
+    }
     return AUDIOFORGE_STATUS_OK;
 }
 

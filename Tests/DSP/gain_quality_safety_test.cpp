@@ -85,6 +85,17 @@ static bool test_bounded_sample_edits() {
         return false;
     }
 
+    auto aliased_output = output_for(const_cast<float*>(stereo_samples), 5, 2,
+                                     44100);
+    if (!check(audioforge_sample_edit_interpolate(
+                   &input, 2, 3, 0, &aliased_output) ==
+                   AUDIOFORGE_STATUS_INVALID_ARGUMENT,
+               "interpolation rejects overlapping source and destination") ||
+        !check(stereo_samples[4] == 90.0f && aliased_output.frame_count == 0,
+               "overlapping-buffer rejection leaves samples and metadata intact")) {
+        return false;
+    }
+
     const float smoothing_samples[] = {3.0f, 30.0f, 6.0f, 60.0f,
                                        12.0f, 120.0f, 21.0f, 210.0f};
     AudioForgeAudioBuffer smoothing_input = AUDIOFORGE_AUDIO_BUFFER_INIT;
