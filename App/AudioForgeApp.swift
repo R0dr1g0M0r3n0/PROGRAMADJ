@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 private struct AnalysisPresentation: Sendable {
     let title: String
+    let sourceURL: URL
     let sourceFrameCount: UInt64
     let sampleRate: UInt32
     let fftSize: UInt32
@@ -15,6 +16,14 @@ private struct AnalysisPresentation: Sendable {
 
     var duration: Double { Double(sourceFrameCount) / Double(sampleRate) }
     var nyquist: Double { Double(sampleRate) / 2 }
+}
+
+private struct SamplePCMWindow: Sendable {
+    let startFrame: UInt64
+    let sampleRate: Double
+    let samples: [Float]
+
+    var endFrame: UInt64 { startFrame + UInt64(samples.count) }
 }
 
 @main
@@ -34,6 +43,9 @@ private struct AnalysisWorkbench: View {
     @State private var errorMessage: String?
     @State private var zoom = 1.0
     @State private var importerPresented = false
+    @State private var sampleWindow: SamplePCMWindow?
+    @State private var hoveredSampleFrame: UInt64?
+    @State private var sampleWindowRequestID: UUID?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -69,6 +81,19 @@ private struct AnalysisWorkbench: View {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(40))
                 playback.refreshPosition()
+            }
+        }
+        .onChange(of: zoom) { _, _ in
+            if let presentation { loadSampleWindow(presentation) }
+        }
+        .onChange(of: playback.currentTime) { _, _ in
+            guard sampleWindowRequestID == nil,
+                  let presentation,
+                  let sampleWindow,
+                  let timeline = PlaybackTimeline(frameCount: playback.sourceFrameCount, sampleRate: Double(presentation.sampleRate)) else { return }
+            let frame = timeline.frame(at: playback.currentTime)
+            if frame < sampleWindow.startFrame || frame >= sampleWindow.endFrame {
+                loadSampleWindow(presentation)
             }
         }
     }
@@ -116,7 +141,7 @@ private struct AnalysisWorkbench: View {
                 Spacer()
                 HStack(spacing: 8) {
                     Button { zoom = max(1, zoom / 1.5) } label: { Image(systemName: "minus.magnifyingglass") }
-                    Button { zoom = min(32, zoom * 1.5) } label: { Image(systemName: "plus.magnifyingglass") }
+                    Button { zoom = min(8192, zoom * 1.5) } label: { Image(systemName: "plus.magnifyingglass") }
                 }
                 .buttonStyle(.bordered)
                 .help("Zoom the time range")
@@ -149,7 +174,13 @@ private struct AnalysisWorkbench: View {
             }
             .tint(.cyan)
             transportControls
-            Text("Waveform is a peak envelope from source samples. Spectrum uses \(data.frameStarts.count) bounded DFT windows across the displayed audio.")
+            Group {
+                if let sampleWindow {
+                    Text("Sample view: real PCM · channel 1 · frames \(sampleWindow.startFrame)–\(sampleWindow.endFrame - 1). Source audio remains read-only.")
+                } else {
+                    Text("Waveform is a peak envelope. Zoom in to inspect real PCM samples in a bounded visible window. Spectrum uses \(data.frameStarts.count) bounded DFT windows.")
+                }
+            }
                 .font(.system(size: 11))
                 .foregroundStyle(.white.opacity(0.53))
         }
@@ -219,33 +250,84 @@ private struct AnalysisWorkbench: View {
     }
 
     private func waveformCanvas(_ data: AnalysisPresentation) -> some View {
-        Canvas { context, size in
-            let mid = size.height / 2
-            var center = Path()
-            center.move(to: CGPoint(x: 0, y: mid))
-            center.addLine(to: CGPoint(x: size.width, y: mid))
-            context.stroke(center, with: .color(.white.opacity(0.12)), lineWidth: 1)
-            guard !data.waveformPeaks.isEmpty else { return }
-            let (start, visibleDuration) = visibleRange(data)
-            var envelope = Path()
-            for (time, peak) in zip(data.waveformTimesSeconds, data.waveformPeaks) {
-                let x = (time - start) / visibleDuration * size.width
-                guard x >= 0, x <= size.width else { continue }
-                let amplitude = min(1, CGFloat(peak)) * size.height * 0.44
-                envelope.move(to: CGPoint(x: x, y: mid - amplitude))
-                envelope.addLine(to: CGPoint(x: x, y: mid + amplitude))
+        GeometryReader { geometry in
+            ZStack(alignment: .topTrailing) {
+                Canvas { context, size in
+                    let mid = size.height / 2
+                    var center = Path()
+                    center.move(to: CGPoint(x: 0, y: mid))
+                    center.addLine(to: CGPoint(x: size.width, y: mid))
+                    context.stroke(center, with: .color(.white.opacity(0.12)), lineWidth: 1)
+                    let (start, visibleDuration) = visibleRange(data)
+                    if let sampleWindow,
+                       let sourceTimeline = PlaybackTimeline(frameCount: playback.sourceFrameCount, sampleRate: Double(data.sampleRate)),
+                       let viewport = SampleViewport(frameCount: sourceTimeline.frameCount, startFrame: sampleWindow.startFrame, endFrame: sampleWindow.endFrame) {
+                        var samplesPath = Path()
+                        for (offset, sample) in sampleWindow.samples.enumerated() {
+                            let frame = sampleWindow.startFrame + UInt64(offset)
+                            guard let x = viewport.pixelX(forFrame: frame, width: Double(size.width)) else { continue }
+                            let y = mid - CGFloat(max(-1, min(1, sample))) * size.height * 0.44
+                            if offset == 0 { samplesPath.move(to: CGPoint(x: x, y: y)) }
+                            else { samplesPath.addLine(to: CGPoint(x: x, y: y)) }
+                        }
+                        context.stroke(samplesPath, with: .color(Color.cyan.opacity(0.96)), lineWidth: 1.25)
+                        for (offset, sample) in sampleWindow.samples.enumerated() {
+                            let frame = sampleWindow.startFrame + UInt64(offset)
+                            guard let x = viewport.pixelX(forFrame: frame, width: Double(size.width)) else { continue }
+                            let y = mid - CGFloat(max(-1, min(1, sample))) * size.height * 0.44
+                            var stem = Path()
+                            stem.move(to: CGPoint(x: x, y: mid))
+                            stem.addLine(to: CGPoint(x: x, y: y))
+                            context.stroke(stem, with: .color(Color.cyan.opacity(0.45)), lineWidth: 0.75)
+                        }
+                    } else if !data.waveformPeaks.isEmpty {
+                        var envelope = Path()
+                        for (time, peak) in zip(data.waveformTimesSeconds, data.waveformPeaks) {
+                            let x = (time - start) / visibleDuration * size.width
+                            guard x >= 0, x <= size.width else { continue }
+                            let amplitude = min(1, CGFloat(peak)) * size.height * 0.44
+                            envelope.move(to: CGPoint(x: x, y: mid - amplitude))
+                            envelope.addLine(to: CGPoint(x: x, y: mid + amplitude))
+                        }
+                        context.stroke(envelope, with: .color(Color.cyan.opacity(0.9)), lineWidth: 1)
+                    }
+                    let selectionLeft = max(0, (playback.selectionStart - start) / visibleDuration * size.width)
+                    let selectionRight = min(size.width, (playback.selectionEnd - start) / visibleDuration * size.width)
+                    if selectionRight > selectionLeft {
+                        let selectionRect = CGRect(x: selectionLeft, y: 0, width: selectionRight - selectionLeft, height: size.height)
+                        context.fill(Path(selectionRect), with: .color(Color.orange.opacity(0.12)))
+                    }
+                    drawPlayhead(in: &context, size: size, data: data, start: start, duration: visibleDuration)
+                }
+                if let hoveredSampleFrame, sampleWindow != nil {
+                    Text("FRAME \(hoveredSampleFrame)")
+                        .font(.system(size: 9, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 3)
+                        .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 3))
+                        .padding(5)
+                        .accessibilityLabel("Sample frame \(hoveredSampleFrame)")
+                }
             }
-            context.stroke(envelope, with: .color(Color.cyan.opacity(0.9)), lineWidth: 1)
-            let selectionLeft = max(0, (playback.selectionStart - start) / visibleDuration * size.width)
-            let selectionRight = min(size.width, (playback.selectionEnd - start) / visibleDuration * size.width)
-            if selectionRight > selectionLeft {
-                let selectionRect = CGRect(x: selectionLeft, y: 0, width: selectionRight - selectionLeft, height: size.height)
-                context.fill(Path(selectionRect), with: .color(Color.orange.opacity(0.12)))
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                guard let sampleWindow,
+                      let timeline = PlaybackTimeline(frameCount: playback.sourceFrameCount, sampleRate: Double(sampleWindow.sampleRate)),
+                      let viewport = SampleViewport(frameCount: timeline.frameCount, startFrame: sampleWindow.startFrame, endFrame: sampleWindow.endFrame) else {
+                    hoveredSampleFrame = nil
+                    return
+                }
+                switch phase {
+                case .active(let location):
+                    hoveredSampleFrame = viewport.frame(atPixelX: Double(location.x), width: Double(geometry.size.width))
+                case .ended:
+                    hoveredSampleFrame = nil
+                }
             }
-            drawPlayhead(in: &context, size: size, data: data, start: start, duration: visibleDuration)
         }
         .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
-        .accessibilityLabel("Sample-derived audio waveform. Analysis covers the first \(timeLabel(data.duration)) of \(timeLabel(playback.duration)) playback.")
+        .accessibilityLabel("Waveform. Zoom in to inspect real PCM samples; moving the pointer reports the bounded source frame.")
     }
 
     private func spectrogramCanvas(_ data: AnalysisPresentation) -> some View {
@@ -324,7 +406,7 @@ private struct AnalysisWorkbench: View {
         HStack {
             Text("ENGINE API \(AudioForgeBridge.engineVersion())")
             Spacer()
-            Text("FULL-SOURCE PLAYBACK · ANALYSIS SUMMARY")
+            Text("FULL-SOURCE PLAYBACK · BOUNDED PCM SAMPLE VIEW")
         }
         .font(.system(size: 9, weight: .medium, design: .monospaced)).tracking(0.8)
         .foregroundStyle(.white.opacity(0.38))
@@ -346,6 +428,13 @@ private struct AnalysisWorkbench: View {
     }
 
     private func visibleRange(_ data: AnalysisPresentation) -> (Double, Double) {
+        if let sampleWindow {
+            return (Double(sampleWindow.startFrame) / sampleWindow.sampleRate, Double(sampleWindow.samples.count) / sampleWindow.sampleRate)
+        }
+        return analysisVisibleRange(data)
+    }
+
+    private func analysisVisibleRange(_ data: AnalysisPresentation) -> (Double, Double) {
         let viewport = PlaybackTimeline.analysisViewport(
             playhead: playback.currentTime,
             analysisDuration: data.duration,
@@ -378,6 +467,7 @@ private struct AnalysisWorkbench: View {
                     try Self.prepareAnalysis(from: url)
                 }.value
                 presentation = result
+                loadSampleWindow(result)
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -423,6 +513,7 @@ private struct AnalysisWorkbench: View {
         )
         return AnalysisPresentation(
             title: url.deletingPathExtension().lastPathComponent,
+            sourceURL: url,
             sourceFrameCount: analysis.sourceFrameCount,
             sampleRate: analysis.sampleRate,
             fftSize: analysis.fftSize,
@@ -432,5 +523,62 @@ private struct AnalysisWorkbench: View {
             waveformPeaks: analysis.waveformPeaks.map { $0.floatValue },
             waveformTimesSeconds: analysis.waveformTimesSeconds.map { $0.doubleValue }
         )
+    }
+
+    private func loadSampleWindow(_ data: AnalysisPresentation) {
+        guard playback.sourceFrameCount > 0,
+              let timeline = PlaybackTimeline(frameCount: playback.sourceFrameCount, sampleRate: Double(data.sampleRate)) else { return }
+        let (startSeconds, duration) = analysisVisibleRange(data)
+        let startFrame = timeline.frame(at: startSeconds)
+        let endFrame = timeline.frame(at: startSeconds + duration)
+        guard endFrame > startFrame, endFrame - startFrame <= 8192 else {
+            sampleWindow = nil
+            hoveredSampleFrame = nil
+            sampleWindowRequestID = nil
+            return
+        }
+        if let sampleWindow, startFrame >= sampleWindow.startFrame, endFrame <= sampleWindow.endFrame { return }
+        let requestID = UUID()
+        sampleWindowRequestID = requestID
+        Task {
+            do {
+                let loaded = try await Task.detached(priority: .userInitiated) {
+                    try Self.readSampleWindow(from: data.sourceURL, startFrame: startFrame, frameCount: endFrame - startFrame)
+                }.value
+                guard sampleWindowRequestID == requestID else { return }
+                sampleWindow = loaded
+                sampleWindowRequestID = nil
+            } catch {
+                guard sampleWindowRequestID == requestID else { return }
+                sampleWindow = nil
+                sampleWindowRequestID = nil
+                errorMessage = "Sample view unavailable: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    nonisolated private static func readSampleWindow(from url: URL, startFrame: UInt64, frameCount: UInt64) throws -> SamplePCMWindow {
+        guard frameCount > 0, frameCount <= 8192,
+              let framePosition = AVAudioFramePosition(exactly: startFrame),
+              let capacity = AVAudioFrameCount(exactly: frameCount) else {
+            throw NSError(domain: "AudioForgeSampleView", code: 1, userInfo: [NSLocalizedDescriptionKey: "The requested PCM window exceeds the supported bounds."])
+        }
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        let file = try AVAudioFile(forReading: url)
+        guard file.processingFormat.commonFormat == .pcmFormatFloat32,
+              file.processingFormat.channelCount > 0,
+              startFrame <= UInt64(file.length),
+              frameCount <= UInt64(file.length) - startFrame,
+              let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: capacity) else {
+            throw NSError(domain: "AudioForgeSampleView", code: 2, userInfo: [NSLocalizedDescriptionKey: "This source cannot provide the requested bounded float PCM window."])
+        }
+        file.framePosition = framePosition
+        try file.read(into: buffer, frameCount: capacity)
+        guard buffer.frameLength == capacity, let channels = buffer.floatChannelData else {
+            throw NSError(domain: "AudioForgeSampleView", code: 3, userInfo: [NSLocalizedDescriptionKey: "The source returned an incomplete PCM window."])
+        }
+        let samples = Array(UnsafeBufferPointer(start: channels[0], count: Int(buffer.frameLength)))
+        return SamplePCMWindow(startFrame: startFrame, sampleRate: file.processingFormat.sampleRate, samples: samples)
     }
 }

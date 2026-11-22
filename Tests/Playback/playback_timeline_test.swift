@@ -2,6 +2,9 @@
 enum PlaybackTimelineTests {
     static func main() {
         testFrameAndTimeConversionUsesSourceSampleRate()
+        testSampleViewportMapsPixelsToBoundedFrames()
+        testSampleViewportMapsFramesToPixelCenters()
+        testSampleViewportRejectsInvalidGeometryAndInvisibleFrames()
         testSecondsClampToCompleteSourceBounds()
         testNonFiniteSeekUsesSafeTimelineBoundary()
         testSelectionUsesHalfOpenFrameRanges()
@@ -17,6 +20,31 @@ enum PlaybackTimelineTests {
         let timeline = PlaybackTimeline(frameCount: 192_000, sampleRate: 48_000)!
         expect(timeline.frame(at: 1.25) == 60_000, "1.25 seconds must map to source frame 60,000")
         expect(timeline.seconds(at: 60_000) == 1.25, "source frame 60,000 must map back to 1.25 seconds")
+    }
+
+    private static func testSampleViewportMapsPixelsToBoundedFrames() {
+        let viewport = SampleViewport(frameCount: 100, startFrame: 20, endFrame: 30)!
+        expect(viewport.frame(atPixelX: 0, width: 100) == 20, "left edge must map to first visible frame")
+        expect(viewport.frame(atPixelX: 50, width: 100) == 25, "pixel center must map deterministically into the visible range")
+        expect(viewport.frame(atPixelX: 100, width: 100) == 29, "right edge must map to the final visible frame, not the exclusive end")
+        expect(viewport.frame(atPixelX: -10, width: 100) == 20, "coordinates before the viewport must clamp to its first frame")
+        expect(viewport.frame(atPixelX: 110, width: 100) == 29, "coordinates after the viewport must clamp to its last frame")
+    }
+
+    private static func testSampleViewportMapsFramesToPixelCenters() {
+        let viewport = SampleViewport(frameCount: 100, startFrame: 20, endFrame: 30)!
+        expect(viewport.pixelX(forFrame: 20, width: 100) == 5, "first frame should map to the center of its pixel cell")
+        expect(viewport.pixelX(forFrame: 29, width: 100) == 95, "last frame should map to the center of its pixel cell")
+        expect(viewport.pixelX(forFrame: 30, width: 100) == nil, "exclusive end frame is outside the visible viewport")
+    }
+
+    private static func testSampleViewportRejectsInvalidGeometryAndInvisibleFrames() {
+        expect(SampleViewport(frameCount: 100, startFrame: 20, endFrame: 20) == nil, "empty visible ranges must be rejected")
+        expect(SampleViewport(frameCount: 100, startFrame: 20, endFrame: 101) == nil, "visible ranges beyond source EOF must be rejected")
+        let viewport = SampleViewport(frameCount: 100, startFrame: 20, endFrame: 30)!
+        expect(viewport.frame(atPixelX: .nan, width: 100) == nil, "non-finite pixel coordinates must be rejected")
+        expect(viewport.frame(atPixelX: 10, width: 0) == nil, "zero-width viewports must be rejected")
+        expect(viewport.pixelX(forFrame: 19, width: 100) == nil, "frames before the viewport must not produce hit positions")
     }
 
     private static func testSecondsClampToCompleteSourceBounds() {

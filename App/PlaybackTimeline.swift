@@ -17,6 +17,39 @@ struct PlaybackTimeRange: Equatable {
     let duration: Double
 }
 
+struct SampleViewport: Equatable {
+    let frameCount: UInt64
+    let startFrame: UInt64
+    let endFrame: UInt64
+
+    init?(frameCount: UInt64, startFrame: UInt64, endFrame: UInt64) {
+        guard frameCount > 0, startFrame < endFrame, endFrame <= frameCount else { return nil }
+        self.frameCount = frameCount
+        self.startFrame = startFrame
+        self.endFrame = endFrame
+    }
+
+    var visibleFrameCount: UInt64 { endFrame - startFrame }
+
+    func frame(atPixelX x: Double, width: Double) -> UInt64? {
+        guard x.isFinite, width.isFinite, width > 0 else { return nil }
+        let boundedX = min(max(x, 0), width)
+        let pixelFraction = boundedX / width
+        let lastVisibleOffset = visibleFrameCount - 1
+        let scaledOffset = pixelFraction * Double(visibleFrameCount)
+        let offset = pixelFraction >= 1 || scaledOffset >= Double(lastVisibleOffset)
+            ? lastVisibleOffset
+            : UInt64(scaledOffset.rounded(.down))
+        return startFrame + offset
+    }
+
+    func pixelX(forFrame frame: UInt64, width: Double) -> Double? {
+        guard width.isFinite, width > 0, frame >= startFrame, frame < endFrame else { return nil }
+        let offset = frame - startFrame
+        return (Double(offset) + 0.5) / Double(visibleFrameCount) * width
+    }
+}
+
 struct PlaybackTimeline: Equatable {
     let frameCount: UInt64
     let sampleRate: Double

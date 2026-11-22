@@ -12,6 +12,8 @@ final class PlaybackController: ObservableObject {
     @Published private(set) var selectionStart = 0.0
     @Published private(set) var selectionEnd = 0.0
 
+    var sourceFrameCount: UInt64 { timeline?.frameCount ?? 0 }
+
     private let output: PlaybackOutput
     private var file: AVAudioFile?
     private var timeline: PlaybackTimeline?

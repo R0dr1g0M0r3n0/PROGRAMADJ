@@ -1,0 +1,74 @@
+# PD-31 — Sample-zoom Draw interface
+
+## Objective
+
+Build a native macOS sample-zoom editing surface that displays actual PCM samples and maps viewport coordinates to sample frames accurately, then connects edits to the real DSP engine without modifying source audio or Rekordbox data.
+
+## Problem and motivation
+
+PD-30 provides bounded sample interpolation and smoothing, but the current SwiftUI waveform shows only a summarized peak envelope and cannot display individual PCM samples or apply Draw gestures to the engine. The user wants to review the evolving interface graphically and give iterative feedback.
+
+## Scope
+
+- Jira PD-31 only, in sequence: PD-89 viewport/sample rendering and hit testing, then PD-90 real edit gesture integration.
+- Native macOS app is SwiftUI. Keep sample-coordinate logic testable independently of view rendering.
+- Reuse the PD-30 interleaved sample-buffer contract: zero-based frame/channel indices, half-open ranges, immutable input and separate output.
+- The sample view must use real decoded PCM samples and explicit viewport bounds; the existing 60-second analysis summary is not sample-level source data.
+- Preserve original audio and Rekordbox library. No writes to source files; only explicit working buffers may change.
+- Follow the existing dark/blue Cross Music Editor design direction and present a visible native build for user feedback as soon as a meaningful screen is available.
+- Defer the stereo editing choice to PD-90; do not silently choose linked-channel editing. The engine currently supports per-channel operations.
+- Preserve all unrelated modified/untracked paths, including the existing prototype and design artifacts. Do not stage them.
+- No push, PR, or remote operation.
+
+## Constraints
+
+- Strict TDD is enabled by repository `AGENTS.md`; exact runner for viewport mapping is the existing `AudioForgePlaybackTimelineTests` CMake target and CTest registration.
+- Earlier gate PD-30 was verified `Listo` in Jira before starting this task.
+- Any UI-only fake edit is unacceptable; visible sample rendering may be read-only until PD-90 connects real operations.
+- Keep user-facing interface iterative; ask the user for feedback when the actual app screen can be viewed, not before unrelated groundwork.
+- Delivery strategy: `ask-on-risk`; no PR action is authorized.
+
+## Acceptance criteria
+
+- The viewport can display individual actual PCM samples at supported zoom levels, not only peak summaries or synthetic placeholders.
+- Pixel/sample-frame conversion is deterministic, bounded, and tested at viewport edges, zoom limits, and out-of-range coordinates.
+- Rendering remains responsive and does not load the entire audio into a view model merely to show a bounded region.
+- Editing gestures ultimately invoke real engine operations, preserve source/input samples, and leave non-target channels/frames unchanged.
+- PD-89/PD-90 record exact checks/results/limitations; user can review a graphical native screen during development.
+
+## Checklist
+
+- [x] PD-89: Add a tested viewport-to-frame mapping and sample-window rendering for actual PCM, with bounded memory/use of visible samples; record a visible-build checkpoint.
+- [ ] PD-90: Resolve stereo gesture behavior with user feedback if still needed; connect Draw gestures through the native bridge to real PD-30 operations; verify exact affected samples and source preservation.
+- [ ] Close PD-31 only after both subtasks are `Listo`, evidence is recorded, and the app's visible Draw behavior is demonstrated without placeholder edits.
+
+## Verification
+
+- `cmake --build build --config Debug --target AudioForgePlaybackTimelineTests`
+- `ctest --test-dir build -C Debug --output-on-failure -R '^AudioForgePlaybackTimelineTests$'`
+- `cmake --build build --config Debug --target AudioForgeBridgeTests` (when PD-90 touches the bridge)
+- `ctest --test-dir build -C Debug --output-on-failure -R '^AudioForgeBridgeTests$'` (when PD-90 touches the bridge)
+- Native app build/run command to be confirmed from repository project configuration before use.
+- `git diff --check`
+
+## Execution tracking
+
+- Route: delegated direct. PD-31 mapping crosses SwiftUI, PCM loading, timeline coordinates, bridge/API, and test wiring (4+ files); a delegated read-only explorer completed the architecture map before any source write.
+- Strict TDD source: repository `AGENTS.md`; PD-89 focused CMake/CTest target listed above. Confirm command availability and project build wiring before implementation.
+- Jira at start (2026-11-22): PD-30 `Listo`, PD-31 `En curso`, PD-89 and PD-90 `Por hacer`.
+- Architecture map: `App/AudioForgeApp.swift` (`AnalysisWorkbench`, `waveformCanvas`, `visibleRange`) renders a peak-envelope Canvas; `prepareAnalysis(from:)` retains analysis summaries after reading up to 60 seconds; `PlaybackController` owns an `AVAudioFile` but not an editable PCM buffer. `App/PlaybackTimeline.swift` maps seconds to frames, not pixels to frames. `Bridge/include/AudioForgeBridge.h` and `Bridge/src/AudioForgeBridge.mm` expose analysis only. PD-30 engine operations are in `API/audioforge/engine.h` and `Engine/src/engine.cpp`.
+- PD-89 boundary: actual bounded PCM sample window, visible sample-level viewport, viewport/pixel/frame hit testing, with pure logic and tests. PD-90 boundary: gesture-to-real-engine connection through the bridge and source-preservation/integration evidence.
+- Product decision due before stereo editing in PD-90: selected channel versus linked-channel edits. Do not assume the user's preference. The current engine is channel-specific; the safe interim recommendation is explicit channel selection, but the human decides.
+- Visible prototype `prototypes/ui-shell/` contains synthetic Sample Repair data and is not evidence of real editing. Prefer a native app build for user visual review.
+- Initial unrelated dirty/untracked paths to preserve: `odd/tasks/cross-music-editor-browser-mockup.md`, `prototypes/ui-shell/{app.js,index.html,studio.css,ui-shell.test.mjs}`, `.atl/`, `.vscode/`, and `docs/design/cross-ui-mockup/`.
+- PD-89 implementation: `SampleViewport` maps pointer x-coordinates to bounded zero-based frames and frames to pixel-cell centers; the SwiftUI waveform now reads at most 8,192 real mono PCM frames from the source file at high zoom, draws those samples, and reports the hovered source frame. Reads happen through a separate `AVAudioFile` reader and never modify or audition the source. Zoomed-out view retains the existing peak envelope; PD-90 gestures and channel selection remain deferred.
+- PD-89 strict TDD evidence: RED — `cmake --build build --config Debug --target AudioForgePlaybackTimelineTests` failed as expected because the newly added tests could not find `SampleViewport`; GREEN — the same build succeeded and `ctest --test-dir build -C Debug --output-on-failure -R '^AudioForgePlaybackTimelineTests$'` passed 1/1. The playback-controller regression test also passed 1/1. The native app built successfully with `cmake --build build --config Debug --target AudioForge` and was launched from `build/Debug/Cross Music Editor.app`; no audio was played. User visual feedback and validation with an explicitly selected real source remain pending.
+
+## Relevant files
+
+- `App/AudioForgeApp.swift` — SwiftUI workbench and current waveform view.
+- `App/PlaybackTimeline.swift` — frame/seconds mapping, candidate home for viewport arithmetic.
+- `Tests/Playback/playback_timeline_test.swift` — focused timeline tests.
+- `Bridge/include/AudioForgeBridge.h`, `Bridge/src/AudioForgeBridge.mm` — native engine bridge, currently analysis-focused.
+- `API/audioforge/engine.h`, `Engine/src/engine.cpp` — PD-30 bounded DSP API/implementation.
+- `CMakeLists.txt` — current native test targets.
