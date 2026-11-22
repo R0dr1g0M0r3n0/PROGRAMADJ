@@ -76,6 +76,35 @@ static bool test_bounded_sample_edits() {
         return false;
     }
 
+    float multi_frame_interpolated[10];
+    for (float& sample : multi_frame_interpolated) {
+        sample = -999.0f;
+    }
+    auto multi_frame_output = output_for(multi_frame_interpolated, 5, 2,
+                                         44100);
+    if (!check(audioforge_sample_edit_interpolate(
+                   &input, 1, 4, 0, &multi_frame_output) ==
+                   AUDIOFORGE_STATUS_OK,
+               "interpolation accepts multiple consecutive target frames") ||
+        !check(multi_frame_interpolated[0] == 10.0f &&
+                   multi_frame_interpolated[1] == 100.0f &&
+                   multi_frame_interpolated[2] == 20.0f &&
+                   multi_frame_interpolated[3] == 200.0f &&
+                   multi_frame_interpolated[4] == 30.0f &&
+                   multi_frame_interpolated[5] == 300.0f &&
+                   multi_frame_interpolated[6] == 40.0f &&
+                   multi_frame_interpolated[7] == 400.0f &&
+                   multi_frame_interpolated[8] == 50.0f &&
+                   multi_frame_interpolated[9] == 500.0f,
+               "multi-frame interpolation fills the half-open range from anchors") ||
+        !check(stereo_samples[4] == 90.0f &&
+                   multi_frame_output.frame_count == 5 &&
+                   multi_frame_output.channel_count == 2 &&
+                   multi_frame_output.sample_rate == 44100,
+               "multi-frame interpolation preserves input and metadata")) {
+        return false;
+    }
+
     if (!check(stereo_samples[0] == 10.0f && stereo_samples[1] == 100.0f &&
                    stereo_samples[2] == 20.0f && stereo_samples[3] == 200.0f &&
                    stereo_samples[4] == 90.0f && stereo_samples[5] == 300.0f &&
