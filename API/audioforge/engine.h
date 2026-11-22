@@ -339,6 +339,32 @@ AudioForgeStatus audioforge_gain_apply(
     float gain,
     AudioForgeAudioBufferOutput* output);
 
+/* Bounded sample-edit operations over interleaved float samples. Frame and
+ * channel coordinates are zero-based. The requested range is half-open
+ * [start_frame, end_frame). On success, the complete input is copied into a
+ * distinct caller-owned output buffer and only the selected channel in the
+ * requested range is edited; channel count, sample rate, and frame count are
+ * preserved. Input and output sample storage must not overlap. The input is
+ * never modified or retained. Invalid requests return
+ * AUDIOFORGE_STATUS_INVALID_ARGUMENT without writing output samples.
+ * Interpolation fills the range linearly between the unchanged samples at
+ * start_frame - 1 and end_frame, so both anchors must exist. Smoothing uses a
+ * centered three-sample average from the unchanged input; reads beyond the
+ * buffer repeat the nearest edge sample. */
+AudioForgeStatus audioforge_sample_edit_interpolate(
+    const AudioForgeAudioBuffer* input,
+    uint64_t start_frame,
+    uint64_t end_frame,
+    uint32_t channel_index,
+    AudioForgeAudioBufferOutput* output);
+
+AudioForgeStatus audioforge_sample_edit_smooth(
+    const AudioForgeAudioBuffer* input,
+    uint64_t start_frame,
+    uint64_t end_frame,
+    uint32_t channel_index,
+    AudioForgeAudioBufferOutput* output);
+
 #ifdef __cplusplus
 }
 #endif
