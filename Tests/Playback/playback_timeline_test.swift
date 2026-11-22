@@ -8,6 +8,9 @@ enum PlaybackTimelineTests {
         testSampleViewportMapsFramesToPixelCenters()
         testSampleViewportRejectsInvalidGeometryAndInvisibleFrames()
         testSampleDrawStrokeMapsPixelsToBoundedNormalizedAmplitudes()
+        testSampleAmplitudeTransformMatchesRenderedWaveform()
+        testDrawPatchesSurviveUncachedViewportReloads()
+        testDrawPatchCapacityRejectsNewEditsAtomically()
         testRequestedViewportMovesInsideCachedSampleWindow()
         testChangingSampleSourceInvalidatesCachedWindow()
         testStaleAnalysisCompletionIsRejectedAfterNewerRequest()
@@ -66,6 +69,54 @@ enum PlaybackTimelineTests {
         expect(clampedStroke.segment == SampleDrawSegment(startFrame: 20, samples: [-1]), "amplitude must clamp to normalized [-1, 1]")
         var invalidGeometryStroke = SampleDrawStroke(viewport: viewport)
         expect(!invalidGeometryStroke.append(pixelX: 10, y: 10, width: 0, height: 20), "invalid geometry should be rejected")
+    }
+
+    private static func testSampleAmplitudeTransformMatchesRenderedWaveform() {
+        let height = 68.0
+        let amplitudes: [Float] = [1, 0.5, 0, -0.5, -1]
+        for amplitude in amplitudes {
+            guard let y = SampleAmplitudeTransform.yPosition(for: amplitude, height: height),
+                  let mappedAmplitude = SampleAmplitudeTransform.amplitude(at: y, height: height) else {
+                fatalError("valid waveform amplitude and canvas geometry should map")
+            }
+            expect(abs(mappedAmplitude - amplitude) < 0.00001, "pointer-to-amplitude mapping must invert the rendered sample y-position")
+        }
+        guard let fullScaleY = SampleAmplitudeTransform.yPosition(for: 1, height: height) else {
+            fatalError("valid full-scale amplitude should have a display position")
+        }
+        expect(abs(fullScaleY - 4.08) < 0.000000001, "positive full scale should render at 6% of canvas height")
+        expect(SampleAmplitudeTransform.amplitude(at: 34, height: height) == 0, "canvas center should map to silence")
+        expect(SampleAmplitudeTransform.amplitude(at: 0, height: height) == 1, "pointer above the positive waveform limit should clamp to full scale")
+        expect(SampleAmplitudeTransform.amplitude(at: .nan, height: height) == nil, "non-finite pointer y should be rejected")
+    }
+
+    private static func testDrawPatchesSurviveUncachedViewportReloads() {
+        let source = URL(fileURLWithPath: "/audio/track-a.wav")
+        var patches = SampleDrawPatchStore(maximumPatchCount: 8)
+        patches.reset(for: source)
+        expect(patches.record(sourceURL: source, startFrame: 100, channelIndex: 1, channelCount: 2, samples: [-0.75, 0.5]), "valid Draw patch should be retained")
+
+        let firstSourceWindow: [Float] = [0, 10, 1, 11, 2, 12, 3, 13, 4, 14, 5, 15]
+        guard let firstWorkingWindow = patches.applying(to: firstSourceWindow, sourceURL: source, startFrame: 98, channelCount: 2) else {
+            fatalError("patches should apply to an overlapping bounded viewport")
+        }
+        expect(firstWorkingWindow == [0, 10, 1, 11, 2, -0.75, 3, 0.5, 4, 14, 5, 15], "patch application should change only edited channel samples in the window")
+
+        let reloadedSourceWindow: [Float] = [1, 11, 2, 12, 3, 13, 4, 14]
+        guard let reloadedWorkingWindow = patches.applying(to: reloadedSourceWindow, sourceURL: source, startFrame: 99, channelCount: 2) else {
+            fatalError("retained edits should reapply after a cache-miss viewport reload")
+        }
+        expect(reloadedWorkingWindow == [1, 11, 2, -0.75, 3, 0.5, 4, 14], "uncached reload should preserve edits while leaving unedited source samples unchanged")
+        expect(reloadedSourceWindow == [1, 11, 2, 12, 3, 13, 4, 14], "overlay application must leave freshly decoded source PCM immutable")
+    }
+
+    private static func testDrawPatchCapacityRejectsNewEditsAtomically() {
+        let source = URL(fileURLWithPath: "/audio/track-b.wav")
+        var patches = SampleDrawPatchStore(maximumPatchCount: 2)
+        patches.reset(for: source)
+        expect(patches.record(sourceURL: source, startFrame: 10, channelIndex: 0, channelCount: 1, samples: [0.25, 0.5]), "patches up to configured bound should be accepted")
+        expect(!patches.record(sourceURL: source, startFrame: 12, channelIndex: 0, channelCount: 1, samples: [-0.5]), "patches beyond the configured bound should be rejected")
+        expect(patches.patchCount == 2, "capacity rejection must not partially retain the rejected stroke")
     }
 
     private static func testRequestedViewportMovesInsideCachedSampleWindow() {

@@ -64,6 +64,80 @@ struct SampleViewport: Equatable {
     }
 }
 
+enum SampleAmplitudeTransform {
+    private static let displayScale = 0.44
+
+    static func yPosition(for amplitude: Float, height: Double) -> Double? {
+        guard amplitude.isFinite, height.isFinite, height > 0 else { return nil }
+        let boundedAmplitude = min(max(Double(amplitude), -1), 1)
+        return height / 2 - boundedAmplitude * height * displayScale
+    }
+
+    static func amplitude(at y: Double, height: Double) -> Float? {
+        guard y.isFinite, height.isFinite, height > 0 else { return nil }
+        let normalized = (height / 2 - y) / (height * displayScale)
+        return Float(min(max(normalized, -1), 1))
+    }
+}
+
+private struct SampleDrawPatchKey: Hashable {
+    let frame: UInt64
+    let channel: Int
+}
+
+struct SampleDrawPatchStore {
+    static let defaultMaximumPatchCount = 65_536
+
+    private let maximumPatchCount: Int
+    private var sourceURL: URL?
+    private var values: [SampleDrawPatchKey: Float] = [:]
+
+    init(maximumPatchCount: Int = SampleDrawPatchStore.defaultMaximumPatchCount) {
+        self.maximumPatchCount = max(0, maximumPatchCount)
+    }
+
+    var patchCount: Int { values.count }
+
+    mutating func reset(for sourceURL: URL) {
+        self.sourceURL = sourceURL
+        values.removeAll(keepingCapacity: false)
+    }
+
+    func canRecord(sourceURL: URL, startFrame: UInt64, channelIndex: Int, channelCount: Int, samples: [Float]) -> Bool {
+        guard self.sourceURL == sourceURL, channelCount > 0,
+              channelIndex >= 0, channelIndex < channelCount,
+              !samples.isEmpty, samples.allSatisfy({ $0.isFinite && $0 >= -1 && $0 <= 1 }),
+              UInt64(samples.count) <= UInt64.max - startFrame else { return false }
+        let newKeys = samples.indices.reduce(into: Set<SampleDrawPatchKey>()) { result, offset in
+            let key = SampleDrawPatchKey(frame: startFrame + UInt64(offset), channel: channelIndex)
+            if values[key] == nil { result.insert(key) }
+        }
+        return newKeys.count <= maximumPatchCount - min(values.count, maximumPatchCount)
+    }
+
+    @discardableResult
+    mutating func record(sourceURL: URL, startFrame: UInt64, channelIndex: Int, channelCount: Int, samples: [Float]) -> Bool {
+        guard canRecord(sourceURL: sourceURL, startFrame: startFrame, channelIndex: channelIndex, channelCount: channelCount, samples: samples) else { return false }
+        for (offset, sample) in samples.enumerated() {
+            values[SampleDrawPatchKey(frame: startFrame + UInt64(offset), channel: channelIndex)] = sample
+        }
+        return true
+    }
+
+    func applying(to samples: [Float], sourceURL: URL, startFrame: UInt64, channelCount: Int) -> [Float]? {
+        guard channelCount > 0, samples.count % channelCount == 0,
+              UInt64(samples.count / channelCount) <= UInt64.max - startFrame else { return nil }
+        var result = samples
+        guard self.sourceURL == sourceURL, !values.isEmpty else { return result }
+        let endFrame = startFrame + UInt64(samples.count / channelCount)
+        for (key, sample) in values where key.frame >= startFrame && key.frame < endFrame && key.channel < channelCount {
+            let index = Int(key.frame - startFrame) * channelCount + key.channel
+            result[index] = sample
+        }
+        return result
+    }
+}
+
 struct SampleDrawSegment: Equatable {
     let startFrame: UInt64
     let samples: [Float]
@@ -90,8 +164,7 @@ struct SampleDrawStroke {
     mutating func append(pixelX: Double, y: Double, width: Double, height: Double) -> Bool {
         guard y.isFinite, height.isFinite, height > 0,
               let frame = viewport.frame(atPixelX: pixelX, width: width) else { return false }
-        let normalizedY = min(max(y / height, 0), 1)
-        let amplitude = Float(1 - normalizedY * 2)
+        guard let amplitude = SampleAmplitudeTransform.amplitude(at: y, height: height) else { return false }
 
         guard let previousPoint else {
             valuesByFrame[frame] = amplitude

@@ -56,6 +56,7 @@ private struct AnalysisWorkbench: View {
     @State private var workingSampleWindow: SamplePCMWindow?
     @State private var selectedDrawChannel = 0
     @State private var drawStroke: SampleDrawStroke?
+    @State private var drawPatches = SampleDrawPatchStore()
     @State private var sampleWindowViewportState = SampleWindowViewportState()
     @State private var hoveredSampleFrame: UInt64?
     @State private var sampleWindowRequestID: UUID?
@@ -300,7 +301,8 @@ private struct AnalysisWorkbench: View {
                         for frame in requestedRange.startFrame..<requestedRange.endFrame {
                             guard let sample = workingSampleWindow.sample(at: frame, channel: selectedDrawChannel) else { continue }
                             guard let x = viewport.pixelX(forFrame: frame, width: Double(size.width)) else { continue }
-                            let y = mid - CGFloat(max(-1, min(1, sample))) * size.height * 0.44
+                            guard let displayY = SampleAmplitudeTransform.yPosition(for: sample, height: Double(size.height)) else { continue }
+                            let y = CGFloat(displayY)
                             if frame == requestedRange.startFrame { samplesPath.move(to: CGPoint(x: x, y: y)) }
                             else { samplesPath.addLine(to: CGPoint(x: x, y: y)) }
                         }
@@ -308,7 +310,8 @@ private struct AnalysisWorkbench: View {
                         for frame in requestedRange.startFrame..<requestedRange.endFrame {
                             guard let sample = workingSampleWindow.sample(at: frame, channel: selectedDrawChannel) else { continue }
                             guard let x = viewport.pixelX(forFrame: frame, width: Double(size.width)) else { continue }
-                            let y = mid - CGFloat(max(-1, min(1, sample))) * size.height * 0.44
+                            guard let displayY = SampleAmplitudeTransform.yPosition(for: sample, height: Double(size.height)) else { continue }
+                            let y = CGFloat(displayY)
                             var stem = Path()
                             stem.move(to: CGPoint(x: x, y: mid))
                             stem.addLine(to: CGPoint(x: x, y: y))
@@ -373,6 +376,7 @@ private struct AnalysisWorkbench: View {
 
     private func appendDrawPoint(_ location: CGPoint, size: CGSize) {
         guard let sourceWindow = sampleWindow,
+              let sourceURL = presentation?.sourceURL,
               let workingWindow = workingSampleWindow,
               sampleWindowViewportState.canRenderCachedWindow,
               let requestedRange = sampleWindowViewportState.requestedRange,
@@ -390,6 +394,16 @@ private struct AnalysisWorkbench: View {
             height: Double(size.height)
         ), let segment = stroke.segment,
            segment.startFrame >= workingWindow.startFrame else { return }
+        guard drawPatches.canRecord(
+            sourceURL: sourceURL,
+            startFrame: segment.startFrame,
+            channelIndex: selectedDrawChannel,
+            channelCount: workingWindow.channelCount,
+            samples: segment.samples
+        ) else {
+            errorMessage = "Draw memory limit reached for this source; existing edits were preserved."
+            return
+        }
         drawStroke = stroke
 
         let localStartFrame = segment.startFrame - workingWindow.startFrame
@@ -419,6 +433,13 @@ private struct AnalysisWorkbench: View {
             errorMessage = "Draw returned an incomplete working sample window."
             return
         }
+        guard drawPatches.record(
+            sourceURL: sourceURL,
+            startFrame: segment.startFrame,
+            channelIndex: selectedDrawChannel,
+            channelCount: workingWindow.channelCount,
+            samples: segment.samples
+        ) else { return }
         workingSampleWindow = SamplePCMWindow(
             startFrame: workingWindow.startFrame,
             sampleRate: workingWindow.sampleRate,
@@ -563,6 +584,7 @@ private struct AnalysisWorkbench: View {
         sampleWindowRequestID = nil
         sampleWindow = nil
         workingSampleWindow = nil
+        drawPatches.reset(for: url)
         selectedDrawChannel = 0
         drawStroke = nil
         sampleWindowViewportState.clear()
@@ -669,7 +691,18 @@ private struct AnalysisWorkbench: View {
                 }.value
                 guard sampleWindowRequestID == requestID else { return }
                 sampleWindow = loaded
-                workingSampleWindow = loaded
+                let overlaidSamples = drawPatches.applying(
+                    to: loaded.samples,
+                    sourceURL: data.sourceURL,
+                    startFrame: loaded.startFrame,
+                    channelCount: loaded.channelCount
+                ) ?? loaded.samples
+                workingSampleWindow = SamplePCMWindow(
+                    startFrame: loaded.startFrame,
+                    sampleRate: loaded.sampleRate,
+                    channelCount: loaded.channelCount,
+                    samples: overlaidSamples
+                )
                 selectedDrawChannel = min(selectedDrawChannel, loaded.channelCount - 1)
                 sampleWindowViewportState.installCache(
                     sourceURL: data.sourceURL,
