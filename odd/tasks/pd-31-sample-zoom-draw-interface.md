@@ -74,7 +74,7 @@ PD-30 provides bounded sample interpolation and smoothing, but the current Swift
 - PD-89 async-race implementation: `AnalysisWorkbench.load(_:)` now issues a fresh request UUID for each selected source and checks it after detached analysis returns and before publishing either result or error. Stale completions exit before changing presentation, error, loading state, or requesting the sample window. The small `AnalysisRequestGeneration` policy lives in `App/PlaybackTimeline.swift` so the ordering rule is tested without real audio or UI timing.
 - PD-89 async-race verification: `cmake --build build --config Debug --target AudioForgePlaybackTimelineTests` — passed; `ctest --test-dir build -C Debug --output-on-failure -R '^AudioForgePlaybackTimelineTests$'` — 1/1 passed; `ctest --test-dir build -C Debug --output-on-failure -R '^AudioForgePlaybackControllerTests$'` — 1/1 passed; `cmake --build build --config Debug --target AudioForge` — passed (existing warning: AppIntents metadata extraction skipped because the framework is not linked); `git diff --check` — passed. No audio playback, user files, Jira, or prototypes were used.
 - PD-89 async-race limitation: the regression exercises the source-request acceptance policy deterministically, not an end-to-end delayed AVAudioFile analysis task; app compilation confirms the UI completion guard is wired to that policy.
-- PD-89 async-race work-unit commit: to be recorded after commit.
+- PD-89 async-race work-unit commit: `d6e7618fb3996453d59a7a9d3e7b51454d4a3bd9` (`fix(ui): reject stale sample analysis results`).
 
 ## Relevant files
 
