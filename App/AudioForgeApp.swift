@@ -47,6 +47,7 @@ private struct AnalysisWorkbench: View {
     @State private var sampleWindowViewportState = SampleWindowViewportState()
     @State private var hoveredSampleFrame: UInt64?
     @State private var sampleWindowRequestID: UUID?
+    @State private var analysisRequestGeneration = AnalysisRequestGeneration()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -464,6 +465,7 @@ private struct AnalysisWorkbench: View {
     }
 
     private func load(_ url: URL) {
+        let analysisRequestID = analysisRequestGeneration.begin()
         sampleWindowRequestID = nil
         sampleWindow = nil
         sampleWindowViewportState.clear()
@@ -481,9 +483,11 @@ private struct AnalysisWorkbench: View {
                 let result = try await Task.detached(priority: .userInitiated) {
                     try Self.prepareAnalysis(from: url)
                 }.value
+                guard analysisRequestGeneration.accepts(analysisRequestID) else { return }
                 presentation = result
                 loadSampleWindow(result)
             } catch {
+                guard analysisRequestGeneration.accepts(analysisRequestID) else { return }
                 errorMessage = error.localizedDescription
             }
             isLoading = false

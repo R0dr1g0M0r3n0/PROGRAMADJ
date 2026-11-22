@@ -17,6 +17,20 @@ struct PlaybackTimeRange: Equatable {
     let duration: Double
 }
 
+struct AnalysisRequestGeneration {
+    private(set) var currentRequestID: UUID?
+
+    mutating func begin() -> UUID {
+        let requestID = UUID()
+        currentRequestID = requestID
+        return requestID
+    }
+
+    func accepts(_ requestID: UUID) -> Bool {
+        currentRequestID == requestID
+    }
+}
+
 struct SampleViewport: Equatable {
     let frameCount: UInt64
     let startFrame: UInt64

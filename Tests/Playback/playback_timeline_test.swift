@@ -9,6 +9,7 @@ enum PlaybackTimelineTests {
         testSampleViewportRejectsInvalidGeometryAndInvisibleFrames()
         testRequestedViewportMovesInsideCachedSampleWindow()
         testChangingSampleSourceInvalidatesCachedWindow()
+        testStaleAnalysisCompletionIsRejectedAfterNewerRequest()
         testSecondsClampToCompleteSourceBounds()
         testNonFiniteSeekUsesSafeTimelineBoundary()
         testSelectionUsesHalfOpenFrameRanges()
@@ -74,6 +75,15 @@ enum PlaybackTimelineTests {
 
         expect(!canReuse, "a cache from another source URL must never satisfy the requested PCM window")
         expect(!state.canRenderCachedWindow, "samples from the previous source must not remain renderable after a source switch")
+    }
+
+    private static func testStaleAnalysisCompletionIsRejectedAfterNewerRequest() {
+        var requests = AnalysisRequestGeneration()
+        let trackARequest = requests.begin()
+        let trackBRequest = requests.begin()
+
+        expect(!requests.accepts(trackARequest), "analysis completing for the previously selected track must be rejected")
+        expect(requests.accepts(trackBRequest), "analysis completing for the active track must be accepted")
     }
 
     private static func testSecondsClampToCompleteSourceBounds() {
