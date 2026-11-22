@@ -16,7 +16,7 @@ PD-30 provides bounded sample interpolation and smoothing, but the current Swift
 - The sample view must use real decoded PCM samples and explicit viewport bounds; the existing 60-second analysis summary is not sample-level source data.
 - Preserve original audio and Rekordbox library. No writes to source files; only explicit working buffers may change.
 - Follow the existing dark/blue Cross Music Editor design direction and present a visible native build for user feedback as soon as a meaningful screen is available.
-- Defer the stereo editing choice to PD-90; do not silently choose linked-channel editing. The engine currently supports per-channel operations.
+- Stereo Draw behavior for PD-90: edit only the explicitly selected channel; do not link left/right by default. The user approved this recommendation with “sigue” after it was presented; keep the target channel visible in the UI.
 - Preserve all unrelated modified/untracked paths, including the existing prototype and design artifacts. Do not stage them.
 - No push, PR, or remote operation.
 
@@ -58,7 +58,7 @@ PD-30 provides bounded sample interpolation and smoothing, but the current Swift
 - Jira at start (2026-11-22): PD-30 `Listo`, PD-31 `En curso`, PD-89 and PD-90 `Por hacer`. Current reconciled state: PD-89 `Listo` (comment 10105), PD-90 `Por hacer`, PD-31 `En curso`.
 - Architecture map: `App/AudioForgeApp.swift` (`AnalysisWorkbench`, `waveformCanvas`, `visibleRange`) renders a peak-envelope Canvas; `prepareAnalysis(from:)` retains analysis summaries after reading up to 60 seconds; `PlaybackController` owns an `AVAudioFile` but not an editable PCM buffer. `App/PlaybackTimeline.swift` maps seconds to frames, not pixels to frames. `Bridge/include/AudioForgeBridge.h` and `Bridge/src/AudioForgeBridge.mm` expose analysis only. PD-30 engine operations are in `API/audioforge/engine.h` and `Engine/src/engine.cpp`.
 - PD-89 boundary: actual bounded PCM sample window, visible sample-level viewport, viewport/pixel/frame hit testing, with pure logic and tests. PD-90 boundary: gesture-to-real-engine connection through the bridge and source-preservation/integration evidence.
-- Product decision due before stereo editing in PD-90: selected channel versus linked-channel edits. Do not assume the user's preference. The current engine is channel-specific; the safe interim recommendation is explicit channel selection, but the human decides.
+- Product decision resolved for PD-90 (2026-11-22): the assistant recommended editing only the explicitly selected channel to avoid accidental changes to the opposite side; the user replied “sigue” to that recommendation. Implement selected-channel-only behavior, expose the target clearly, and never apply stereo-linked edits implicitly.
 - Visible prototype `prototypes/ui-shell/` contains synthetic Sample Repair data and is not evidence of real editing. Prefer a native app build for user visual review.
 - Initial unrelated dirty/untracked paths to preserve: `odd/tasks/cross-music-editor-browser-mockup.md`, `prototypes/ui-shell/{app.js,index.html,studio.css,ui-shell.test.mjs}`, `.atl/`, `.vscode/`, and `docs/design/cross-ui-mockup/`.
 - PD-89 implementation: `SampleViewport` maps pointer x-coordinates to bounded zero-based frames and frames to pixel-cell centers; the SwiftUI waveform now reads at most 8,192 real mono PCM frames from the source file at high zoom, draws those samples, and reports the hovered source frame. Reads happen through a separate `AVAudioFile` reader and never modify or audition the source. Zoomed-out view retains the existing peak envelope; PD-90 gestures and channel selection remain deferred.
@@ -77,7 +77,7 @@ PD-30 provides bounded sample interpolation and smoothing, but the current Swift
 - PD-89 async-race work-unit commit: `d6e7618fb3996453d59a7a9d3e7b51454d4a3bd9` (`fix(ui): reject stale sample analysis results`).
 - PD-89 final independent verification (2026-11-22): verified source-request UUID guard rejects stale success/error completions before publishing UI state or requesting old-source PCM. Focused CTest passed 1/1 and a parent spot-check passed 1/1. The reviewer confirmed the limitation above: synthetic generation-policy test, not a delayed AVAudioFile end-to-end race. Jira comment 10105 and transition response confirmed PD-89 `Listo`.
 - RDD remained globally off. Informational risk assessment was unassessable/high due pre-existing unrelated untracked files; no native review lifecycle was started. Independent verification and focused checks were used. No unrelated paths were staged.
-- Next: proceed to PD-90. Before connecting stereo gestures, ask the user whether Draw should affect only an explicitly selected channel or linked left/right channels; recommend explicit single-channel editing for safety. The app is open on its analysis screen; zoom in to reveal the bounded PCM viewport. User feedback on the visible UI and use of an explicitly chosen track remains pending.
+- Next: proceed to PD-90 with the approved selected-channel-only behavior. The app is open on its analysis screen; zoom in to reveal the bounded PCM viewport. User feedback on the visible UI and use of an explicitly chosen track remains pending.
 
 ## Relevant files
 
