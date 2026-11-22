@@ -38,7 +38,7 @@ PD-30 provides bounded sample interpolation and smoothing, but the current Swift
 
 ## Checklist
 
-- [x] PD-89: Correct the verified requested-viewport/cache identity defects and stale asynchronous analysis completion race, add regression coverage, and revalidate the bounded actual-PCM sample view. Commits: `356f044` (`fix(ui): keep sample viewport aligned with source cache`) and latest race correction recorded below.
+- [x] PD-89: Correct the verified requested-viewport/cache identity defects and stale asynchronous analysis completion race, add regression coverage, and revalidate the bounded actual-PCM sample view. Jira comment 10105 recorded evidence and PD-89 transitioned to `Listo`; corrective commits include `356f044` and `d6e7618`.
 - [ ] PD-90: Resolve stereo gesture behavior with user feedback if still needed; connect Draw gestures through the native bridge to real PD-30 operations; verify exact affected samples and source preservation.
 - [ ] Close PD-31 only after both subtasks are `Listo`, evidence is recorded, and the app's visible Draw behavior is demonstrated without placeholder edits.
 
@@ -55,7 +55,7 @@ PD-30 provides bounded sample interpolation and smoothing, but the current Swift
 
 - Route: delegated direct. PD-31 mapping crosses SwiftUI, PCM loading, timeline coordinates, bridge/API, and test wiring (4+ files); a delegated read-only explorer completed the architecture map before any source write.
 - Strict TDD source: repository `AGENTS.md`; PD-89 focused CMake/CTest target listed above. Confirm command availability and project build wiring before implementation.
-- Jira at start (2026-11-22): PD-30 `Listo`, PD-31 `En curso`, PD-89 and PD-90 `Por hacer`.
+- Jira at start (2026-11-22): PD-30 `Listo`, PD-31 `En curso`, PD-89 and PD-90 `Por hacer`. Current reconciled state: PD-89 `Listo` (comment 10105), PD-90 `Por hacer`, PD-31 `En curso`.
 - Architecture map: `App/AudioForgeApp.swift` (`AnalysisWorkbench`, `waveformCanvas`, `visibleRange`) renders a peak-envelope Canvas; `prepareAnalysis(from:)` retains analysis summaries after reading up to 60 seconds; `PlaybackController` owns an `AVAudioFile` but not an editable PCM buffer. `App/PlaybackTimeline.swift` maps seconds to frames, not pixels to frames. `Bridge/include/AudioForgeBridge.h` and `Bridge/src/AudioForgeBridge.mm` expose analysis only. PD-30 engine operations are in `API/audioforge/engine.h` and `Engine/src/engine.cpp`.
 - PD-89 boundary: actual bounded PCM sample window, visible sample-level viewport, viewport/pixel/frame hit testing, with pure logic and tests. PD-90 boundary: gesture-to-real-engine connection through the bridge and source-preservation/integration evidence.
 - Product decision due before stereo editing in PD-90: selected channel versus linked-channel edits. Do not assume the user's preference. The current engine is channel-specific; the safe interim recommendation is explicit channel selection, but the human decides.
@@ -75,6 +75,9 @@ PD-30 provides bounded sample interpolation and smoothing, but the current Swift
 - PD-89 async-race verification: `cmake --build build --config Debug --target AudioForgePlaybackTimelineTests` — passed; `ctest --test-dir build -C Debug --output-on-failure -R '^AudioForgePlaybackTimelineTests$'` — 1/1 passed; `ctest --test-dir build -C Debug --output-on-failure -R '^AudioForgePlaybackControllerTests$'` — 1/1 passed; `cmake --build build --config Debug --target AudioForge` — passed (existing warning: AppIntents metadata extraction skipped because the framework is not linked); `git diff --check` — passed. No audio playback, user files, Jira, or prototypes were used.
 - PD-89 async-race limitation: the regression exercises the source-request acceptance policy deterministically, not an end-to-end delayed AVAudioFile analysis task; app compilation confirms the UI completion guard is wired to that policy.
 - PD-89 async-race work-unit commit: `d6e7618fb3996453d59a7a9d3e7b51454d4a3bd9` (`fix(ui): reject stale sample analysis results`).
+- PD-89 final independent verification (2026-11-22): verified source-request UUID guard rejects stale success/error completions before publishing UI state or requesting old-source PCM. Focused CTest passed 1/1 and a parent spot-check passed 1/1. The reviewer confirmed the limitation above: synthetic generation-policy test, not a delayed AVAudioFile end-to-end race. Jira comment 10105 and transition response confirmed PD-89 `Listo`.
+- RDD remained globally off. Informational risk assessment was unassessable/high due pre-existing unrelated untracked files; no native review lifecycle was started. Independent verification and focused checks were used. No unrelated paths were staged.
+- Next: proceed to PD-90. Before connecting stereo gestures, ask the user whether Draw should affect only an explicitly selected channel or linked left/right channels; recommend explicit single-channel editing for safety. The app is open on its analysis screen; zoom in to reveal the bounded PCM viewport. User feedback on the visible UI and use of an explicitly chosen track remains pending.
 
 ## Relevant files
 
