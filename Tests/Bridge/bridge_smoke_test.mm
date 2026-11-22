@@ -156,6 +156,52 @@ int main(void) {
             fprintf(stderr, "FAIL: invalid analysis request must fail honestly\n");
             return EXIT_FAILURE;
         }
+
+        const float stereoSource[] = {0.1f, -0.1f, 0.2f, -0.2f,
+                                      0.3f, -0.3f, 0.4f, -0.4f};
+        const float strokeValues[] = {-0.75f, 0.5f};
+        NSData *stereoData = [NSData dataWithBytes:stereoSource
+                                             length:sizeof(stereoSource)];
+        NSData *strokeData = [NSData dataWithBytes:strokeValues
+                                             length:sizeof(strokeValues)];
+        NSError *drawError = nil;
+        NSData *drawnData = [AudioForgeBridge
+            drawSamples:stereoData
+             frameCount:4
+            channelCount:2
+             sampleRate:48000
+           channelIndex:1
+             startFrame:1
+          drawnSamples:strokeData
+                 error:&drawError];
+        const float *drawn = (const float *)drawnData.bytes;
+        if (drawnData == nil || drawError != nil ||
+            drawnData.length != sizeof(stereoSource) ||
+            drawn[0] != 0.1f || drawn[1] != -0.1f ||
+            drawn[2] != 0.2f || drawn[3] != -0.75f ||
+            drawn[4] != 0.3f || drawn[5] != 0.5f ||
+            drawn[6] != 0.4f || drawn[7] != -0.4f ||
+            stereoSource[3] != -0.2f || stereoSource[5] != -0.3f) {
+            fprintf(stderr, "FAIL: Draw bridge must target selected channel and preserve source\n");
+            return EXIT_FAILURE;
+        }
+
+        const float invalidStroke[] = {NAN, 0.25f};
+        NSData *invalidStrokeData = [NSData dataWithBytes:invalidStroke
+                                                   length:sizeof(invalidStroke)];
+        drawError = nil;
+        if ([AudioForgeBridge drawSamples:stereoData
+                               frameCount:4
+                              channelCount:2
+                               sampleRate:48000
+                             channelIndex:1
+                               startFrame:1
+                            drawnSamples:invalidStrokeData
+                                   error:&drawError] != nil ||
+            drawError == nil || stereoSource[3] != -0.2f) {
+            fprintf(stderr, "FAIL: invalid Draw bridge input must fail without source mutation\n");
+            return EXIT_FAILURE;
+        }
     }
     return EXIT_SUCCESS;
 }

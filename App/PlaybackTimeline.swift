@@ -64,6 +64,56 @@ struct SampleViewport: Equatable {
     }
 }
 
+struct SampleDrawSegment: Equatable {
+    let startFrame: UInt64
+    let samples: [Float]
+}
+
+struct SampleDrawStroke {
+    private let viewport: SampleViewport
+    private var valuesByFrame: [UInt64: Float] = [:]
+    private var previousPoint: (frame: UInt64, amplitude: Float)?
+
+    init(viewport: SampleViewport) {
+        self.viewport = viewport
+    }
+
+    var segment: SampleDrawSegment? {
+        guard let firstFrame = valuesByFrame.keys.min(),
+              let lastFrame = valuesByFrame.keys.max() else { return nil }
+        let samples = (firstFrame...lastFrame).compactMap { valuesByFrame[$0] }
+        guard samples.count == Int(lastFrame - firstFrame + 1) else { return nil }
+        return SampleDrawSegment(startFrame: firstFrame, samples: samples)
+    }
+
+    @discardableResult
+    mutating func append(pixelX: Double, y: Double, width: Double, height: Double) -> Bool {
+        guard y.isFinite, height.isFinite, height > 0,
+              let frame = viewport.frame(atPixelX: pixelX, width: width) else { return false }
+        let normalizedY = min(max(y / height, 0), 1)
+        let amplitude = Float(1 - normalizedY * 2)
+
+        guard let previousPoint else {
+            valuesByFrame[frame] = amplitude
+            self.previousPoint = (frame, amplitude)
+            return true
+        }
+
+        let lowerFrame = min(previousPoint.frame, frame)
+        let upperFrame = max(previousPoint.frame, frame)
+        let frameDistance = Double(frame) - Double(previousPoint.frame)
+        for currentFrame in lowerFrame...upperFrame {
+            let fraction = frameDistance == 0 ? 1 :
+                (Double(currentFrame) - Double(previousPoint.frame)) / frameDistance
+            let interpolated = Double(previousPoint.amplitude) +
+                (Double(amplitude) - Double(previousPoint.amplitude)) * fraction
+            valuesByFrame[currentFrame] = Float(interpolated)
+        }
+        self.previousPoint = (frame, amplitude)
+        return true
+    }
+}
+
 struct SampleWindowViewportState: Equatable {
     private(set) var requestedSourceURL: URL? = nil
     private(set) var requestedRange: PlaybackFrameRange? = nil

@@ -23,6 +23,15 @@ extern "C" AudioForgeStatus audioforge_sample_edit_smooth(
     uint32_t channel_index,
     AudioForgeAudioBufferOutput* output);
 
+extern "C" AudioForgeStatus audioforge_sample_edit_draw(
+    const AudioForgeAudioBuffer* input,
+    uint64_t start_frame,
+    uint64_t end_frame,
+    uint32_t channel_index,
+    const float* drawn_samples,
+    uint64_t drawn_sample_count,
+    AudioForgeAudioBufferOutput* output);
+
 static bool check(bool condition, const char* description) {
     if (!condition) {
         std::fprintf(stderr, "FAIL: %s\n", description);
@@ -195,8 +204,73 @@ static bool test_bounded_sample_edits() {
                                          "interpolation rejects empty range");
 }
 
+static bool test_draw_replaces_only_bounded_selected_channel() {
+    const float source_samples[] = {0.1f, -0.1f, 0.2f, -0.2f,
+                                    0.3f, -0.3f, 0.4f, -0.4f};
+    AudioForgeAudioBuffer input = AUDIOFORGE_AUDIO_BUFFER_INIT;
+    if (!check(audioforge_audio_buffer_import(source_samples, 4, 2, 48000,
+                                              &input) == AUDIOFORGE_STATUS_OK,
+               "draw fixture imports")) {
+        return false;
+    }
+    const float stroke[] = {-0.75f, 0.5f};
+    float output_samples[8];
+    for (float& sample : output_samples) sample = 99.0f;
+    auto output = output_for(output_samples, 4, 2, 48000);
+    if (!check(audioforge_sample_edit_draw(&input, 1, 3, 1, stroke, 2,
+                                          &output) == AUDIOFORGE_STATUS_OK,
+               "draw accepts a bounded stroke") ||
+        !check(output.frame_count == 4 && output.channel_count == 2 &&
+                   output.sample_rate == 48000,
+               "draw preserves output metadata") ||
+        !check(output_samples[0] == 0.1f && output_samples[1] == -0.1f &&
+                   output_samples[2] == 0.2f && output_samples[3] == -0.75f &&
+                   output_samples[4] == 0.3f && output_samples[5] == 0.5f &&
+                   output_samples[6] == 0.4f && output_samples[7] == -0.4f,
+               "draw changes only selected channel and requested frames") ||
+        !check(source_samples[3] == -0.2f && source_samples[5] == -0.3f,
+               "draw preserves immutable source samples")) {
+        return false;
+    }
+
+    const auto rejects_without_writes = [&](uint64_t start, uint64_t end,
+                                             uint32_t channel,
+                                             const float* values,
+                                             uint64_t count,
+                                             const char* description) {
+        float guarded[8];
+        for (float& sample : guarded) sample = 77.0f;
+        auto destination = output_for(guarded, 4, 2, 48000);
+        destination.frame_count = 123;
+        const auto status = audioforge_sample_edit_draw(
+            &input, start, end, channel, values, count, &destination);
+        bool unchanged = status == AUDIOFORGE_STATUS_INVALID_ARGUMENT &&
+                         destination.frame_count == 123;
+        for (float sample : guarded) unchanged = unchanged && sample == 77.0f;
+        return check(unchanged, description);
+    };
+
+    const float non_finite[] = {0.0f, NAN};
+    const float out_of_range[] = {0.0f, 1.01f};
+    return rejects_without_writes(1, 3, 1, stroke, 1,
+                                  "draw rejects stroke length mismatch") &&
+           rejects_without_writes(3, 5, 1, stroke, 2,
+                                  "draw rejects frame ranges beyond source") &&
+           rejects_without_writes(1, 3, 2, stroke, 2,
+                                  "draw rejects invalid channel index") &&
+           rejects_without_writes(1, 3, 1, non_finite, 2,
+                                  "draw rejects non-finite amplitude") &&
+           rejects_without_writes(1, 3, 1, out_of_range, 2,
+                                  "draw rejects amplitudes outside normalized range") &&
+           rejects_without_writes(1, 3, 1, nullptr, 2,
+                                  "draw rejects missing stroke samples");
+}
+
 int main() {
     if (!test_bounded_sample_edits()) {
+        return EXIT_FAILURE;
+    }
+    if (!test_draw_replaces_only_bounded_selected_channel()) {
         return EXIT_FAILURE;
     }
 

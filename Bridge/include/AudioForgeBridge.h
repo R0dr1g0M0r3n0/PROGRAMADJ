@@ -96,6 +96,14 @@ typedef NS_ENUM(NSInteger, AudioForgeBridgeErrorCode) {
                                               hopSize:(uint32_t)hopSize
                                   waveformBucketCount:(uint32_t)waveformBucketCount
                                                 error:(NSError * _Nullable * _Nullable)error;
++ (nullable NSData *)drawSamples:(NSData *)interleavedSamples
+                       frameCount:(uint64_t)frameCount
+                      channelCount:(uint32_t)channelCount
+                       sampleRate:(uint32_t)sampleRate
+                     channelIndex:(uint32_t)channelIndex
+                       startFrame:(uint64_t)startFrame
+                     drawnSamples:(NSData *)drawnSamples
+                            error:(NSError * _Nullable * _Nullable)error;
 
 @end
 

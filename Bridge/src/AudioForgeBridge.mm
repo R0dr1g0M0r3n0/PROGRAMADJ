@@ -345,4 +345,61 @@ NSErrorDomain const AudioForgeBridgeErrorDomain =
         binCount:binCount];
 }
 
++ (nullable NSData *)drawSamples:(NSData *)interleavedSamples
+                       frameCount:(uint64_t)frameCount
+                      channelCount:(uint32_t)channelCount
+                       sampleRate:(uint32_t)sampleRate
+                     channelIndex:(uint32_t)channelIndex
+                       startFrame:(uint64_t)startFrame
+                     drawnSamples:(NSData *)drawnSamples
+                            error:(NSError **)error {
+    if (error != nullptr) *error = nil;
+    if (interleavedSamples == nil || drawnSamples == nil || channelCount == 0 ||
+        frameCount > UINT64_MAX / channelCount ||
+        frameCount * channelCount > SIZE_MAX / sizeof(float) ||
+        interleavedSamples.length != static_cast<NSUInteger>(
+            frameCount * channelCount * sizeof(float)) ||
+        startFrame >= frameCount || channelIndex >= channelCount ||
+        (drawnSamples.length % sizeof(float)) != 0) {
+        if (error != nullptr) *error = [self errorForEngineErrorCode:
+            AudioForgeBridgeErrorCodeInvalidArgument];
+        return nil;
+    }
+
+    const uint64_t drawnSampleCount = drawnSamples.length / sizeof(float);
+    if (drawnSampleCount == 0 || drawnSampleCount > frameCount - startFrame) {
+        if (error != nullptr) *error = [self errorForEngineErrorCode:
+            AudioForgeBridgeErrorCodeInvalidArgument];
+        return nil;
+    }
+
+    AudioForgeAudioBuffer source = AUDIOFORGE_AUDIO_BUFFER_INIT;
+    source.channel_count = channelCount;
+    source.sample_rate = sampleRate;
+    source.frame_count = frameCount;
+    source.samples = static_cast<const float *>(interleavedSamples.bytes);
+    NSMutableData *result = [NSMutableData dataWithLength:interleavedSamples.length];
+    if (result == nil) {
+        if (error != nullptr) *error = [self errorForEngineErrorCode:
+            AudioForgeBridgeErrorCodeInvalidArgument];
+        return nil;
+    }
+
+    AudioForgeAudioBufferOutput output = AUDIOFORGE_AUDIO_BUFFER_OUTPUT_INIT;
+    output.channel_count = channelCount;
+    output.sample_rate = sampleRate;
+    output.frame_capacity = frameCount;
+    output.samples = static_cast<float *>(result.mutableBytes);
+    const AudioForgeStatus status = audioforge_sample_edit_draw(
+        &source, startFrame, startFrame + drawnSampleCount, channelIndex,
+        static_cast<const float *>(drawnSamples.bytes), drawnSampleCount,
+        &output);
+    if (status != AUDIOFORGE_STATUS_OK || output.frame_count != frameCount) {
+        if (error != nullptr) *error = [self errorForEngineErrorCode:
+            AudioForgeBridgeErrorCodeInvalidArgument];
+        return nil;
+    }
+    return [result copy];
+}
+
 @end

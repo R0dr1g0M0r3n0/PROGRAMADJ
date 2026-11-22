@@ -462,6 +462,55 @@ extern "C" AudioForgeStatus audioforge_sample_edit_smooth(
     return AUDIOFORGE_STATUS_OK;
 }
 
+extern "C" AudioForgeStatus audioforge_sample_edit_draw(
+    const AudioForgeAudioBuffer* input,
+    uint64_t start_frame,
+    uint64_t end_frame,
+    uint32_t channel_index,
+    const float* drawn_samples,
+    uint64_t drawn_sample_count,
+    AudioForgeAudioBufferOutput* output) {
+    if (audioforge_audio_buffer_validate(input) != AUDIOFORGE_STATUS_OK ||
+        output == nullptr || output->struct_size < sizeof(*output) ||
+        start_frame >= end_frame || end_frame > input->frame_count ||
+        drawn_samples == nullptr || drawn_sample_count != end_frame - start_frame) {
+        return AUDIOFORGE_STATUS_INVALID_ARGUMENT;
+    }
+
+    const AudioForgeStatus validation = validate_sample_edit(
+        input, start_frame, end_frame, channel_index, output);
+    if (validation != AUDIOFORGE_STATUS_OK) {
+        return validation;
+    }
+
+    for (uint64_t index = 0; index < drawn_sample_count; ++index) {
+        if (!std::isfinite(drawn_samples[index]) || drawn_samples[index] < -1.0f ||
+            drawn_samples[index] > 1.0f) {
+            return AUDIOFORGE_STATUS_INVALID_ARGUMENT;
+        }
+    }
+
+    const size_t stroke_bytes = static_cast<size_t>(drawn_sample_count) * sizeof(float);
+    const size_t output_bytes = static_cast<size_t>(
+        input->frame_count * input->channel_count) * sizeof(float);
+    if (ranges_overlap(drawn_samples, stroke_bytes, output->samples,
+                       output_bytes)) {
+        return AUDIOFORGE_STATUS_INVALID_ARGUMENT;
+    }
+
+    const AudioForgeStatus prepared = sample_edit_copy_and_prepare(
+        input, start_frame, end_frame, channel_index, output);
+    if (prepared != AUDIOFORGE_STATUS_OK) {
+        return prepared;
+    }
+
+    for (uint64_t frame = start_frame; frame < end_frame; ++frame) {
+        output->samples[frame * input->channel_count + channel_index] =
+            drawn_samples[frame - start_frame];
+    }
+    return AUDIOFORGE_STATUS_OK;
+}
+
 extern "C" AudioForgeStatus audioforge_engine_process(
     const AudioForgeProcessRequest* request,
     AudioForgeProcessResult* result,

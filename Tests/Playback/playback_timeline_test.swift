@@ -7,6 +7,7 @@ enum PlaybackTimelineTests {
         testSampleViewportMapsPixelsToBoundedFrames()
         testSampleViewportMapsFramesToPixelCenters()
         testSampleViewportRejectsInvalidGeometryAndInvisibleFrames()
+        testSampleDrawStrokeMapsPixelsToBoundedNormalizedAmplitudes()
         testRequestedViewportMovesInsideCachedSampleWindow()
         testChangingSampleSourceInvalidatesCachedWindow()
         testStaleAnalysisCompletionIsRejectedAfterNewerRequest()
@@ -50,6 +51,21 @@ enum PlaybackTimelineTests {
         expect(viewport.frame(atPixelX: .nan, width: 100) == nil, "non-finite pixel coordinates must be rejected")
         expect(viewport.frame(atPixelX: 10, width: 0) == nil, "zero-width viewports must be rejected")
         expect(viewport.pixelX(forFrame: 19, width: 100) == nil, "frames before the viewport must not produce hit positions")
+    }
+
+    private static func testSampleDrawStrokeMapsPixelsToBoundedNormalizedAmplitudes() {
+        let viewport = SampleViewport(frameCount: 100, startFrame: 20, endFrame: 30)!
+        var stroke = SampleDrawStroke(viewport: viewport)
+        expect(stroke.append(pixelX: 0, y: 0, width: 100, height: 20), "first pointer sample should start a stroke")
+        expect(stroke.append(pixelX: 40, y: 20, width: 100, height: 20), "next pointer sample should extend the stroke")
+        expect(stroke.segment == SampleDrawSegment(startFrame: 20, samples: [1, 0.5, 0, -0.5, -1]), "stroke should map x to frames and linearly fill skipped frames")
+        expect(!stroke.append(pixelX: .nan, y: 10, width: 100, height: 20), "non-finite pointer positions should not alter a stroke")
+
+        var clampedStroke = SampleDrawStroke(viewport: viewport)
+        expect(clampedStroke.append(pixelX: -20, y: 40, width: 100, height: 20), "out-of-view pointer coordinates should clamp to visible edges")
+        expect(clampedStroke.segment == SampleDrawSegment(startFrame: 20, samples: [-1]), "amplitude must clamp to normalized [-1, 1]")
+        var invalidGeometryStroke = SampleDrawStroke(viewport: viewport)
+        expect(!invalidGeometryStroke.append(pixelX: 10, y: 10, width: 0, height: 20), "invalid geometry should be rejected")
     }
 
     private static func testRequestedViewportMovesInsideCachedSampleWindow() {

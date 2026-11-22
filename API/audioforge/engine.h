@@ -365,6 +365,22 @@ AudioForgeStatus audioforge_sample_edit_smooth(
     uint32_t channel_index,
     AudioForgeAudioBufferOutput* output);
 
+/* Replaces a bounded half-open frame range with caller-provided normalized
+ * amplitudes on exactly one channel. drawn_sample_count must equal
+ * end_frame - start_frame and each value must be finite and within [-1, 1].
+ * On success the complete immutable input is copied to a separate output and
+ * only the selected-channel span is replaced. Invalid requests do not write
+ * output samples or metadata. Input, stroke, and output storage must not
+ * overlap where output writes could alter the request. */
+AudioForgeStatus audioforge_sample_edit_draw(
+    const AudioForgeAudioBuffer* input,
+    uint64_t start_frame,
+    uint64_t end_frame,
+    uint32_t channel_index,
+    const float* drawn_samples,
+    uint64_t drawn_sample_count,
+    AudioForgeAudioBufferOutput* output);
+
 #ifdef __cplusplus
 }
 #endif

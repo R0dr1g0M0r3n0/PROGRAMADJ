@@ -21,9 +21,18 @@ private struct AnalysisPresentation: Sendable {
 private struct SamplePCMWindow: Sendable {
     let startFrame: UInt64
     let sampleRate: Double
+    let channelCount: Int
     let samples: [Float]
 
-    var endFrame: UInt64 { startFrame + UInt64(samples.count) }
+    var frameCount: UInt64 { UInt64(samples.count / channelCount) }
+    var endFrame: UInt64 { startFrame + frameCount }
+
+    func sample(at frame: UInt64, channel: Int) -> Float? {
+        guard frame >= startFrame, frame < endFrame, channel >= 0,
+              channel < channelCount else { return nil }
+        let index = Int(frame - startFrame) * channelCount + channel
+        return samples.indices.contains(index) ? samples[index] : nil
+    }
 }
 
 @main
@@ -44,6 +53,9 @@ private struct AnalysisWorkbench: View {
     @State private var zoom = 1.0
     @State private var importerPresented = false
     @State private var sampleWindow: SamplePCMWindow?
+    @State private var workingSampleWindow: SamplePCMWindow?
+    @State private var selectedDrawChannel = 0
+    @State private var drawStroke: SampleDrawStroke?
     @State private var sampleWindowViewportState = SampleWindowViewportState()
     @State private var hoveredSampleFrame: UInt64?
     @State private var sampleWindowRequestID: UUID?
@@ -176,9 +188,27 @@ private struct AnalysisWorkbench: View {
             }
             .tint(.cyan)
             transportControls
+            if let sampleWindow {
+                HStack(spacing: 12) {
+                    Text("DRAW TARGET")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .tracking(1.2)
+                        .foregroundStyle(.white.opacity(0.55))
+                    Picker("Draw channel", selection: $selectedDrawChannel) {
+                        ForEach(0..<sampleWindow.channelCount, id: \.self) { channel in
+                            Text(channelLabel(channel, channelCount: sampleWindow.channelCount))
+                                .tag(channel)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 300)
+                    .accessibilityLabel("Selected Draw channel")
+                    .onChange(of: selectedDrawChannel) { _, _ in drawStroke = nil }
+                }
+            }
             Group {
-                if let sampleWindow {
-                    Text("Sample view: real PCM · channel 1 · frames \(sampleWindow.startFrame)–\(sampleWindow.endFrame - 1). Source audio remains read-only.")
+                if let sampleWindow, let workingSampleWindow {
+                    Text("Real PCM · \(channelLabel(selectedDrawChannel, channelCount: sampleWindow.channelCount)) selected · frames \(sampleWindow.startFrame)–\(sampleWindow.endFrame - 1) · \(workingSampleWindow.frameCount) working frames. Drag vertically to Draw; source audio is read-only.")
                 } else {
                     Text("Waveform is a peak envelope. Zoom in to inspect real PCM samples in a bounded visible window. Spectrum uses \(data.frameStarts.count) bounded DFT windows.")
                 }
@@ -261,16 +291,14 @@ private struct AnalysisWorkbench: View {
                     center.addLine(to: CGPoint(x: size.width, y: mid))
                     context.stroke(center, with: .color(.white.opacity(0.12)), lineWidth: 1)
                     let (start, visibleDuration) = visibleRange(data)
-                    if let sampleWindow,
+                    if let workingSampleWindow,
                        sampleWindowViewportState.canRenderCachedWindow,
                        let requestedRange = sampleWindowViewportState.requestedRange,
                        let sourceTimeline = PlaybackTimeline(frameCount: playback.sourceFrameCount, sampleRate: Double(data.sampleRate)),
                        let viewport = SampleViewport(frameCount: sourceTimeline.frameCount, startFrame: requestedRange.startFrame, endFrame: requestedRange.endFrame) {
                         var samplesPath = Path()
                         for frame in requestedRange.startFrame..<requestedRange.endFrame {
-                            let offset = Int(frame - sampleWindow.startFrame)
-                            guard sampleWindow.samples.indices.contains(offset) else { continue }
-                            let sample = sampleWindow.samples[offset]
+                            guard let sample = workingSampleWindow.sample(at: frame, channel: selectedDrawChannel) else { continue }
                             guard let x = viewport.pixelX(forFrame: frame, width: Double(size.width)) else { continue }
                             let y = mid - CGFloat(max(-1, min(1, sample))) * size.height * 0.44
                             if frame == requestedRange.startFrame { samplesPath.move(to: CGPoint(x: x, y: y)) }
@@ -278,9 +306,7 @@ private struct AnalysisWorkbench: View {
                         }
                         context.stroke(samplesPath, with: .color(Color.cyan.opacity(0.96)), lineWidth: 1.25)
                         for frame in requestedRange.startFrame..<requestedRange.endFrame {
-                            let offset = Int(frame - sampleWindow.startFrame)
-                            guard sampleWindow.samples.indices.contains(offset) else { continue }
-                            let sample = sampleWindow.samples[offset]
+                            guard let sample = workingSampleWindow.sample(at: frame, channel: selectedDrawChannel) else { continue }
                             guard let x = viewport.pixelX(forFrame: frame, width: Double(size.width)) else { continue }
                             let y = mid - CGFloat(max(-1, min(1, sample))) * size.height * 0.44
                             var stem = Path()
@@ -335,9 +361,77 @@ private struct AnalysisWorkbench: View {
                     hoveredSampleFrame = nil
                 }
             }
+            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                appendDrawPoint(value.location, size: geometry.size)
+            }.onEnded { _ in
+                drawStroke = nil
+            })
         }
         .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 8))
-        .accessibilityLabel("Waveform. Zoom in to inspect real PCM samples; moving the pointer reports the bounded source frame.")
+        .accessibilityLabel("Sample waveform. When real PCM samples are visible, drag vertically to draw on the selected channel only.")
+    }
+
+    private func appendDrawPoint(_ location: CGPoint, size: CGSize) {
+        guard let sourceWindow = sampleWindow,
+              let workingWindow = workingSampleWindow,
+              sampleWindowViewportState.canRenderCachedWindow,
+              let requestedRange = sampleWindowViewportState.requestedRange,
+              let viewport = SampleViewport(
+                frameCount: playback.sourceFrameCount,
+                startFrame: requestedRange.startFrame,
+                endFrame: requestedRange.endFrame
+              ) else { return }
+
+        var stroke = drawStroke ?? SampleDrawStroke(viewport: viewport)
+        guard stroke.append(
+            pixelX: Double(location.x),
+            y: Double(location.y),
+            width: Double(size.width),
+            height: Double(size.height)
+        ), let segment = stroke.segment,
+           segment.startFrame >= workingWindow.startFrame else { return }
+        drawStroke = stroke
+
+        let localStartFrame = segment.startFrame - workingWindow.startFrame
+        let sourceData = workingWindow.samples.withUnsafeBytes { Data($0) }
+        let strokeData = segment.samples.withUnsafeBytes { Data($0) }
+        let editedData: Data
+        do {
+            editedData = try AudioForgeBridge.drawSamples(
+                sourceData,
+                frameCount: workingWindow.frameCount,
+                channelCount: UInt32(workingWindow.channelCount),
+                sampleRate: UInt32(workingWindow.sampleRate),
+                channelIndex: UInt32(selectedDrawChannel),
+                startFrame: localStartFrame,
+                drawnSamples: strokeData
+            )
+        } catch {
+            errorMessage = "Draw could not be applied to the selected sample range: \(error.localizedDescription)"
+            return
+        }
+
+        let editedSamples = editedData.withUnsafeBytes { bytes in
+            Array(bytes.bindMemory(to: Float.self))
+        }
+        guard editedData.count == workingWindow.samples.count * MemoryLayout<Float>.size,
+              editedSamples.count == sourceWindow.samples.count else {
+            errorMessage = "Draw returned an incomplete working sample window."
+            return
+        }
+        workingSampleWindow = SamplePCMWindow(
+            startFrame: workingWindow.startFrame,
+            sampleRate: workingWindow.sampleRate,
+            channelCount: workingWindow.channelCount,
+            samples: editedSamples
+        )
+    }
+
+    private func channelLabel(_ channel: Int, channelCount: Int) -> String {
+        if channelCount == 2 {
+            return channel == 0 ? "Left" : "Right"
+        }
+        return "Channel \(channel + 1)"
     }
 
     private func spectrogramCanvas(_ data: AnalysisPresentation) -> some View {
@@ -468,6 +562,9 @@ private struct AnalysisWorkbench: View {
         let analysisRequestID = analysisRequestGeneration.begin()
         sampleWindowRequestID = nil
         sampleWindow = nil
+        workingSampleWindow = nil
+        selectedDrawChannel = 0
+        drawStroke = nil
         sampleWindowViewportState.clear()
         hoveredSampleFrame = nil
         isLoading = true
@@ -552,6 +649,7 @@ private struct AnalysisWorkbench: View {
         let endFrame = timeline.frame(at: startSeconds + duration)
         guard endFrame > startFrame, endFrame - startFrame <= 8192 else {
             sampleWindow = nil
+            workingSampleWindow = nil
             sampleWindowViewportState.clear()
             hoveredSampleFrame = nil
             sampleWindowRequestID = nil
@@ -571,14 +669,17 @@ private struct AnalysisWorkbench: View {
                 }.value
                 guard sampleWindowRequestID == requestID else { return }
                 sampleWindow = loaded
+                workingSampleWindow = loaded
+                selectedDrawChannel = min(selectedDrawChannel, loaded.channelCount - 1)
                 sampleWindowViewportState.installCache(
                     sourceURL: data.sourceURL,
-                    range: PlaybackFrameRange(startFrame: loaded.startFrame, endFrame: loaded.startFrame + UInt64(loaded.samples.count))
+                    range: PlaybackFrameRange(startFrame: loaded.startFrame, endFrame: loaded.endFrame)
                 )
                 sampleWindowRequestID = nil
             } catch {
                 guard sampleWindowRequestID == requestID else { return }
                 sampleWindow = nil
+                workingSampleWindow = nil
                 sampleWindowRequestID = nil
                 errorMessage = "Sample view unavailable: \(error.localizedDescription)"
             }
@@ -606,7 +707,21 @@ private struct AnalysisWorkbench: View {
         guard buffer.frameLength == capacity, let channels = buffer.floatChannelData else {
             throw NSError(domain: "AudioForgeSampleView", code: 3, userInfo: [NSLocalizedDescriptionKey: "The source returned an incomplete PCM window."])
         }
-        let samples = Array(UnsafeBufferPointer(start: channels[0], count: Int(buffer.frameLength)))
-        return SamplePCMWindow(startFrame: startFrame, sampleRate: file.processingFormat.sampleRate, samples: samples)
+        let channelCount = Int(file.processingFormat.channelCount)
+        guard channelCount > 0, channelCount <= 32 else {
+            throw NSError(domain: "AudioForgeSampleView", code: 4, userInfo: [NSLocalizedDescriptionKey: "The source channel count exceeds the supported Draw limit."])
+        }
+        var samples = [Float](repeating: 0, count: Int(buffer.frameLength) * channelCount)
+        for frame in 0..<Int(buffer.frameLength) {
+            for channel in 0..<channelCount {
+                samples[frame * channelCount + channel] = channels[channel][frame]
+            }
+        }
+        return SamplePCMWindow(
+            startFrame: startFrame,
+            sampleRate: file.processingFormat.sampleRate,
+            channelCount: channelCount,
+            samples: samples
+        )
     }
 }
