@@ -38,7 +38,7 @@ PD-30 provides bounded sample interpolation and smoothing, but the current Swift
 
 ## Checklist
 
-- [x] PD-89: Correct the verified requested-viewport/cache identity defects, add regression coverage, and revalidate the bounded actual-PCM sample view. Corrective commit: `03a13d6` (`fix(ui): keep sample viewport aligned with source cache`).
+- [x] PD-89: Correct the verified requested-viewport/cache identity defects, add regression coverage, and revalidate the bounded actual-PCM sample view. Corrective commit: `356f044` (`fix(ui): keep sample viewport aligned with source cache`).
 - [ ] PD-90: Resolve stereo gesture behavior with user feedback if still needed; connect Draw gestures through the native bridge to real PD-30 operations; verify exact affected samples and source preservation.
 - [ ] Close PD-31 only after both subtasks are `Listo`, evidence is recorded, and the app's visible Draw behavior is demonstrated without placeholder edits.
 
@@ -68,7 +68,7 @@ PD-30 provides bounded sample interpolation and smoothing, but the current Swift
 - PD-89 corrective TDD: tracker reopened before correction; added regression tests first. RED — `cmake --build build --config Debug --target AudioForgePlaybackTimelineTests` failed with exit 65 because `SampleWindowViewportState` did not exist (the initial draft also lacked `Foundation` import for `URL`; adding the import isolated the intended missing-type RED). GREEN — the same target build passed, followed by `ctest --test-dir build -C Debug --output-on-failure -R '^AudioForgePlaybackTimelineTests$'` passing 1/1. The new tests prove an in-cache viewport request updates the requested bounds while reusing PCM and a different source URL cannot render/reuse the old cache.
 - PD-89 corrective implementation: added a small testable `SampleWindowViewportState` that separates requested bounds/source identity from cached PCM bounds/source identity. Rendering, time range, and hover mapping now use requested bounds; cache reuse is allowed only for matching source URLs whose cached range contains the request. Loading a new URL clears the PCM and invalidates in-flight requests before analysis starts. Source reads remain bounded to 8,192 frames and read-only; no editing gestures or user media were used.
 - PD-89 corrective verification: `cmake --build build --config Debug --target AudioForgePlaybackTimelineTests` — passed; `ctest --test-dir build -C Debug --output-on-failure -R '^AudioForgePlaybackTimelineTests$'` — 1/1 passed; `ctest --test-dir build -C Debug --output-on-failure -R '^AudioForgePlaybackControllerTests$'` — 1/1 passed; `cmake --build build --config Debug --target AudioForge` — passed (only existing duplicate-library and skipped-AppIntents-metadata warnings); `git diff --check` — passed. No playback or source file selection occurred.
-- PD-89 corrective work-unit commit: `54fd0d1` (`fix(ui): keep sample viewport aligned with source cache`), containing only `App/AudioForgeApp.swift`, `App/PlaybackTimeline.swift`, `Tests/Playback/playback_timeline_test.swift`, and this tracker.
+- PD-89 corrective work-unit commit: `356f044` (`fix(ui): keep sample viewport aligned with source cache`), containing only `App/AudioForgeApp.swift`, `App/PlaybackTimeline.swift`, `Tests/Playback/playback_timeline_test.swift`, and this tracker.
 
 ## Relevant files
 
