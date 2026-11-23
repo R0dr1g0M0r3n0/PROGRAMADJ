@@ -1,0 +1,469 @@
+import SwiftUI
+
+enum SourceCheckMode: String, CaseIterable, Identifiable {
+    case spek
+    case fakinTheFunk
+
+    var id: Self { self }
+
+    var label: String {
+        switch self {
+        case .spek: "Spek"
+        case .fakinTheFunk: "Fakin' The Funk"
+        }
+    }
+}
+
+enum AnalysisWorkbenchDestination: String, CaseIterable, Identifiable {
+    case analysis
+    case sourceCheck
+
+    var id: Self { self }
+
+    var label: String {
+        switch self {
+        case .analysis: "Análisis"
+        case .sourceCheck: "Source Check"
+        }
+    }
+}
+
+struct AnalysisWorkbenchNavigationState {
+    private(set) var destination: AnalysisWorkbenchDestination = .analysis
+
+    mutating func openSourceCheck() {
+        destination = .sourceCheck
+    }
+
+    mutating func openAnalysis() {
+        destination = .analysis
+    }
+}
+
+struct SourceCheckModeSelection {
+    private(set) var selectedMode: SourceCheckMode = .spek
+
+    mutating func select(_ mode: SourceCheckMode) {
+        selectedMode = mode
+    }
+}
+
+struct SourceCheckView: View {
+    @State private var selection = SourceCheckModeSelection()
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Label("Source Check", systemImage: "waveform.path")
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer(minLength: 8)
+                Picker("Modo de Source Check", selection: Binding(
+                    get: { selection.selectedMode },
+                    set: { selection.select($0) }
+                )) {
+                    ForEach(SourceCheckMode.allCases) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 250)
+                .accessibilityLabel("Modo de Source Check")
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(Color.black.opacity(0.2))
+
+            Divider().overlay(Color.white.opacity(0.08))
+
+            Group {
+                switch selection.selectedMode {
+                case .spek:
+                    SourceCheckSpekDemoView()
+                case .fakinTheFunk:
+                    SourceCheckFakinView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(Color(red: 0.055, green: 0.071, blue: 0.09))
+        .foregroundStyle(Color.white.opacity(0.92))
+    }
+}
+
+private struct SourceCheckSpekDemoView: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Espectrograma de demostración")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white.opacity(0.7))
+            Text("Vista sintética; no se ha cargado ni analizado audio.")
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.48))
+            Canvas { context, size in
+                let bandHeight = max(size.height / 18, 1)
+                for row in 0..<18 {
+                    for column in 0..<72 {
+                        let phase = Double((row * 17 + column * 29) % 101) / 100
+                        let envelope = max(0, 1 - abs(Double(row) - 9) / 11)
+                        let strength = phase * envelope
+                        let color: Color = strength > 0.72 ? .green : strength > 0.46 ? .cyan : strength > 0.24 ? .blue : .indigo
+                        let rect = CGRect(
+                            x: CGFloat(column) * size.width / 72,
+                            y: CGFloat(row) * bandHeight,
+                            width: size.width / 72 + 0.5,
+                            height: bandHeight + 0.5
+                        )
+                        context.fill(Path(rect), with: .color(color.opacity(0.12 + strength * 0.72)))
+                    }
+                }
+            }
+            .frame(minHeight: 260)
+            .background(Color.black)
+            .overlay(Rectangle().stroke(Color.white.opacity(0.12), lineWidth: 1))
+            .accessibilityLabel("Espectrograma ilustrativo con datos sintéticos")
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+enum SourceCheckColumn: String, CaseIterable, Identifiable {
+    case name, artist, album, duration, bitrate, codec, sampleRate, bitDepth
+    case channels, size, modified, folder, status, notes
+
+    var id: Self { self }
+
+    var label: String {
+        switch self {
+        case .name: "Nombre"
+        case .artist: "Artista"
+        case .album: "Álbum"
+        case .duration: "Duración"
+        case .bitrate: "Bitrate"
+        case .codec: "Codec"
+        case .sampleRate: "Frecuencia"
+        case .bitDepth: "Profundidad"
+        case .channels: "Canales"
+        case .size: "Tamaño"
+        case .modified: "Modificado"
+        case .folder: "Carpeta"
+        case .status: "Estado (demo)"
+        case .notes: "Nota"
+        }
+    }
+
+    var defaultWidth: Double {
+        switch self {
+        case .name: 210
+        case .artist: 140
+        case .album: 180
+        case .duration: 82
+        case .bitrate: 88
+        case .codec: 96
+        case .sampleRate: 104
+        case .bitDepth: 90
+        case .channels: 80
+        case .size: 90
+        case .modified: 130
+        case .folder: 190
+        case .status: 118
+        case .notes: 180
+        }
+    }
+
+    var minimumWidth: Double { 64 }
+    var maximumWidth: Double { 420 }
+}
+
+struct SourceCheckColumnWidths {
+    private(set) var values: [SourceCheckColumn: Double]
+
+    init() {
+        values = Dictionary(uniqueKeysWithValues: SourceCheckColumn.allCases.map { ($0, $0.defaultWidth) })
+    }
+
+    func width(for column: SourceCheckColumn) -> Double {
+        values[column] ?? column.defaultWidth
+    }
+
+    mutating func setWidth(_ proposedWidth: Double, for column: SourceCheckColumn) {
+        guard proposedWidth.isFinite else { return }
+        values[column] = min(column.maximumWidth, max(column.minimumWidth, proposedWidth))
+    }
+}
+
+private enum DemoQuality: String, CaseIterable {
+    case healthy = "Correcto"
+    case review = "Revisar"
+    case poor = "Deficiente"
+
+    var tint: Color {
+        switch self {
+        case .healthy: .green
+        case .review: .orange
+        case .poor: .red
+        }
+    }
+}
+
+private enum DemoQualityFilter: String, CaseIterable, Identifiable {
+    case all = "Todos"
+    case healthy = "Correcto"
+    case review = "Revisar"
+    case poor = "Deficiente"
+
+    var id: Self { self }
+
+    func includes(_ quality: DemoQuality) -> Bool {
+        self == .all || rawValue == quality.rawValue
+    }
+}
+
+private struct DemoTrack: Identifiable {
+    let id: String
+    let artist: String
+    let album: String
+    let duration: String
+    let bitrate: String
+    let codec: String
+    let sampleRate: String
+    let bitDepth: String
+    let channels: String
+    let size: String
+    let modified: String
+    let folder: String
+    let quality: DemoQuality
+    let note: String
+
+    func value(for column: SourceCheckColumn) -> String {
+        switch column {
+        case .name: id
+        case .artist: artist
+        case .album: album
+        case .duration: duration
+        case .bitrate: bitrate
+        case .codec: codec
+        case .sampleRate: sampleRate
+        case .bitDepth: bitDepth
+        case .channels: channels
+        case .size: size
+        case .modified: modified
+        case .folder: folder
+        case .status: quality.rawValue
+        case .notes: note
+        }
+    }
+}
+
+struct SourceCheckFakinView: View {
+    @State private var searchText = ""
+    @State private var qualityFilter = DemoQualityFilter.all
+    @State private var selectedFolder = "Toda la música"
+    @State private var columnWidths = SourceCheckColumnWidths()
+    @State private var resizingColumn: SourceCheckColumn?
+    @State private var resizeOriginWidth = 0.0
+
+    private let tracks = [
+        DemoTrack(id: "After the Signal.wav", artist: "Mira Sol", album: "Night Lines", duration: "04:04", bitrate: "1,411 kb/s", codec: "PCM", sampleRate: "44.1 kHz", bitDepth: "16 bit", channels: "Estéreo", size: "41.2 MB", modified: "2026-10-18", folder: "Música/House", quality: .review, note: "Ejemplo sintético"),
+        DemoTrack(id: "Blue Current.flac", artist: "North Arcade", album: "Soft Focus", duration: "03:42", bitrate: "921 kb/s", codec: "FLAC", sampleRate: "48 kHz", bitDepth: "24 bit", channels: "Estéreo", size: "25.7 MB", modified: "2026-10-12", folder: "Música/House", quality: .healthy, note: "Ejemplo sintético"),
+        DemoTrack(id: "Glass Harbor.mp3", artist: "Lena Vale", album: "Low Tide", duration: "05:16", bitrate: "320 kb/s", codec: "MP3", sampleRate: "44.1 kHz", bitDepth: "—", channels: "Estéreo", size: "12.1 MB", modified: "2026-09-29", folder: "Música/Techno", quality: .poor, note: "Origen desconocido"),
+        DemoTrack(id: "Open Circuit.aiff", artist: "Signal Bloom", album: "Patterns", duration: "06:08", bitrate: "2,304 kb/s", codec: "PCM", sampleRate: "48 kHz", bitDepth: "24 bit", channels: "Estéreo", size: "101.3 MB", modified: "2026-10-03", folder: "Música/Techno", quality: .healthy, note: "Ejemplo sintético"),
+        DemoTrack(id: "Paper Moons.m4a", artist: "Cleo North", album: "Paper Moons", duration: "03:58", bitrate: "256 kb/s", codec: "AAC", sampleRate: "44.1 kHz", bitDepth: "—", channels: "Estéreo", size: "7.4 MB", modified: "2026-09-14", folder: "Descargas", quality: .review, note: "Origen desconocido")
+    ]
+
+    private let folders = ["Toda la música", "Música", "Música/House", "Música/Techno", "Descargas"]
+
+    private var visibleTracks: [DemoTrack] {
+        tracks.filter { track in
+            let matchesFolder = selectedFolder == "Toda la música" || track.folder == selectedFolder || (selectedFolder == "Música" && track.folder.hasPrefix("Música/"))
+            let matchesSearch = searchText.isEmpty || "\(track.id) \(track.artist) \(track.album)".localizedCaseInsensitiveContains(searchText)
+            return matchesFolder && matchesSearch && qualityFilter.includes(track.quality)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            header
+            HStack(spacing: 12) {
+                Image(systemName: "info.circle.fill")
+                    .foregroundStyle(.cyan)
+                    .accessibilityHidden(true)
+                Text("Biblioteca y estados de demostración: los valores no proceden de un análisis de audio.")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.72))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.cyan.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+
+            HStack(spacing: 0) {
+                folderTree
+                    .frame(width: 188)
+                Divider().overlay(Color.white.opacity(0.08))
+                libraryTable
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .background(Color.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var header: some View {
+        HStack(alignment: .center) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Fakin' The Funk")
+                    .font(.system(size: 20, weight: .semibold))
+                Text("Explorador de biblioteca")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.54))
+            }
+            Spacer()
+            Text("\(visibleTracks.count) pistas de ejemplo")
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.58))
+        }
+    }
+
+    private var folderTree: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("CARPETAS")
+                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .tracking(1.1)
+                .foregroundStyle(.white.opacity(0.45))
+                .padding(.bottom, 4)
+            ForEach(folders, id: \.self) { folder in
+                Button {
+                    selectedFolder = folder
+                } label: {
+                    Label(folder, systemImage: folder == "Toda la música" ? "music.note.list" : "folder")
+                        .font(.system(size: 11, weight: selectedFolder == folder ? .semibold : .regular))
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(selectedFolder == folder ? Color.cyan.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 5))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(selectedFolder == folder ? Color.cyan : Color.white.opacity(0.72))
+                .accessibilityAddTraits(selectedFolder == folder ? .isSelected : [])
+            }
+            Spacer()
+        }
+        .padding(12)
+    }
+
+    private var libraryTable: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                TextField("Buscar en la biblioteca", text: $searchText)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 280)
+                    .accessibilityLabel("Buscar pistas")
+                Picker("Estado de demostración", selection: $qualityFilter) {
+                    ForEach(DemoQualityFilter.allCases) { filter in
+                        Text(filter.rawValue).tag(filter)
+                    }
+                }
+                .frame(width: 150)
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+
+            ScrollView(.vertical) {
+                ScrollView(.horizontal) {
+                    VStack(spacing: 0) {
+                        columnHeaders
+                        ForEach(visibleTracks) { track in
+                            trackRow(track)
+                        }
+                        if visibleTracks.isEmpty {
+                            Text("No hay pistas que coincidan con la búsqueda.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.white.opacity(0.55))
+                                .frame(width: totalTableWidth, height: 90, alignment: .center)
+                        }
+                    }
+                }
+                .scrollIndicators(.visible)
+            }
+            .scrollIndicators(.visible)
+        }
+    }
+
+    private var columnHeaders: some View {
+        HStack(spacing: 0) {
+            ForEach(SourceCheckColumn.allCases) { column in
+                HStack(spacing: 0) {
+                    Text(column.label)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.62))
+                        .lineLimit(1)
+                        .padding(.leading, 9)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Rectangle()
+                        .fill(Color.white.opacity(0.18))
+                        .frame(width: 5, height: 28)
+                        .contentShape(Rectangle().size(width: 12, height: 40))
+                        .gesture(
+                            DragGesture(minimumDistance: 1)
+                                .onChanged { value in
+                                    if resizingColumn != column {
+                                        resizingColumn = column
+                                        resizeOriginWidth = columnWidths.width(for: column)
+                                    }
+                                    columnWidths.setWidth(resizeOriginWidth + value.translation.width, for: column)
+                                }
+                                .onEnded { _ in resizingColumn = nil }
+                        )
+                        .accessibilityElement()
+                        .accessibilityLabel("Redimensionar columna \(column.label)")
+                        .accessibilityValue("\(Int(columnWidths.width(for: column))) puntos")
+                        .accessibilityHint("Usa subir y bajar para cambiar el ancho")
+                        .accessibilityAdjustableAction { direction in
+                            let delta = direction == .increment ? 12.0 : -12.0
+                            columnWidths.setWidth(columnWidths.width(for: column) + delta, for: column)
+                        }
+                }
+                .frame(width: columnWidths.width(for: column), height: 34)
+                .background(Color.white.opacity(0.035))
+                .overlay(alignment: .trailing) { Rectangle().fill(Color.white.opacity(0.07)).frame(width: 1) }
+            }
+        }
+        .frame(width: totalTableWidth, alignment: .leading)
+    }
+
+    private func trackRow(_ track: DemoTrack) -> some View {
+        HStack(spacing: 0) {
+            ForEach(SourceCheckColumn.allCases) { column in
+                Group {
+                    if column == .status {
+                        HStack(spacing: 5) {
+                            Circle().fill(track.quality.tint).frame(width: 6, height: 6)
+                            Text("\(track.quality.rawValue) · demo")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(track.quality.tint)
+                        }
+                    } else {
+                        Text(track.value(for: column))
+                            .font(.system(size: 10, design: column == .duration || column == .bitrate ? .monospaced : .default))
+                            .foregroundStyle(.white.opacity(column == .name ? 0.9 : 0.67))
+                            .lineLimit(1)
+                            .help(track.value(for: column))
+                    }
+                }
+                .padding(.horizontal, 9)
+                .frame(width: columnWidths.width(for: column), height: 36, alignment: .leading)
+                .overlay(alignment: .trailing) { Rectangle().fill(Color.white.opacity(0.045)).frame(width: 1) }
+            }
+        }
+        .frame(width: totalTableWidth, alignment: .leading)
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.055)).frame(height: 1) }
+    }
+
+    private var totalTableWidth: Double {
+        SourceCheckColumn.allCases.reduce(0) { $0 + columnWidths.width(for: $1) }
+    }
+}

@@ -220,3 +220,23 @@ Parent reviews the Source Check visual slice; collect design feedback before con
 - Slice-only regression selector: `node --test --test-name-pattern='Fakin|fakin|column|Column|resize|Resize' prototypes/ui-shell/ui-shell.test.mjs` exited 0 (9 passed, 0 failed).
 - `git diff --check` exited 0; the requested command's unrelated failures were left untouched.
 - Changed paths: `prototypes/ui-shell/app.js`, `prototypes/ui-shell/studio.css`, `prototypes/ui-shell/ui-shell.test.mjs`, and this task record. No other paths were staged or changed for this slice.
+
+### NATIVE-SOURCE-CHECK-FTF (authorized native transfer)
+- Objective: move the validated Source Check Spek/Fakin' The Funk interface into the native SwiftUI application as the first vertical slice.
+- Confirmed architecture map: `App/AudioForgeApp.swift` owns `AnalysisWorkbench`; playback remains in `PlaybackController.swift`; CMake generates the Xcode project and must register new Swift sources.
+- Scope for first slice: native SwiftUI shell/state with Spek/Fakin mode switch, central Fakin table, folder/search/filter affordances, and per-column resizing; synthetic UI fixtures only. Do not claim synthetic quality as measured audio facts.
+- Exclusions: no native audio processing, no user-file ingestion beyond existing app flow, no cover aside/player port in Fakin view, no hand-editing generated `project.pbxproj`.
+- Route: delegated direct writer; strict TDD is enabled by the user-provided `AGENTS.md`. Exploration confirmed CMake is authoritative for app/test source registration and native tests use standalone Swift executable harnesses.
+- Authorized files: `App/AudioForgeApp.swift`, `App/SourceCheckView.swift`, one focused native test under `Tests/`, `CMakeLists.txt`, and this task record. Preserve all unrelated dirty/untracked paths; do not inspect or edit browser prototype files.
+- Verification: capture an observed RED for mode state, 14-column metadata, and bounded/isolated width state; then GREEN and REFACTOR with the focused native suite. Run `cmake --build build --config Debug --target AudioForgePlaybackTimelineTests AudioForgePlaybackControllerTests` and `ctest --test-dir build -C Debug -R 'AudioForgePlayback(Controller|Timeline)Tests' --output-on-failure`; include the new focused target in native build/test verification and regenerate the Xcode project through CMake.
+- Delivery: one Conventional Commit for this native work unit; no push. Receipt-driven development is explicitly disabled globally, so no native review transaction is started.
+- Implementation status: complete. Single delegated writer route; no additional mapper. Strict TDD source: user-provided `AGENTS.md`; runner: CMake/CTest native Swift executable targets. Scope stayed within the five authorized paths; unrelated dirty and untracked work was preserved.
+- RED observed before implementation: after adding workbench navigation and two-way mode-selection assertions to `Tests/SourceCheck/source_check_test.swift`, `cmake --build build --config Debug --target AudioForgeSourceCheckTests` exited 65 with compiler errors that `AnalysisWorkbenchNavigationState` and `SourceCheckModeSelection` were not yet defined; this is the expected failing contract.
+- GREEN: CMake configure/generate completed; the focused Source Check build and CTest passed after integration. The full requested build of `AudioForge`, `AudioForgeSourceCheckTests`, `AudioForgePlaybackTimelineTests`, and `AudioForgePlaybackControllerTests` succeeded; focused CTest passed all 3/3 Source Check/playback tests.
+- REFACTOR: replaced an unnecessary mutable test binding, reran the full requested build and focused CTest (3/3 passed), and `git diff --check` passed. Build emitted only non-fatal duplicate-library and missing-AppIntents metadata warnings. No app runtime or visual UI automation was performed.
+- Local Conventional Commit: `feat(source-check): integrate native Spek and Fakin views`; its final hash is reported in the completion handoff; not pushed.
+- Checklist:
+  - [x] Add focused RED coverage for workbench navigation, Spek/Fakin mode switching, the 14-column metadata contract, and bounded/isolated width state; record the observed failing assertion before implementation.
+  - [x] Implement the synthetic SwiftUI Source Check view with accessible Spanish Spek/Fakin controls and a central-only Fakin library (folder tree, search, status filter, and 14 bounded independently resizable columns); no artwork aside, player, audio, or network.
+  - [x] Expose Source Check from `AnalysisWorkbench` and register app/test sources through CMake only; do not edit generated `project.pbxproj`.
+  - [x] Record GREEN/REFACTOR, requested CMake/build/CTest/diff-check results, and the local commit identity.

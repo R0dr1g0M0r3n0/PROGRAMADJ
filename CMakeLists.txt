@@ -40,6 +40,7 @@ add_executable(AudioForge MACOSX_BUNDLE
     App/AudioForgeApp.swift
     App/PlaybackController.swift
     App/PlaybackTimeline.swift
+    App/SourceCheckView.swift
 )
 target_link_libraries(AudioForge PRIVATE AudioForgeBridge)
 set_target_properties(AudioForge PROPERTIES
@@ -52,6 +53,14 @@ set_target_properties(AudioForge PROPERTIES
 )
 
 if(BUILD_TESTING)
+    add_executable(AudioForgeSourceCheckTests
+        App/SourceCheckView.swift
+        Tests/SourceCheck/source_check_test.swift
+    )
+    target_link_libraries(AudioForgeSourceCheckTests PRIVATE "-framework SwiftUI")
+    target_compile_options(AudioForgeSourceCheckTests PRIVATE -parse-as-library)
+    add_test(NAME AudioForgeSourceCheckTests COMMAND AudioForgeSourceCheckTests)
+
     add_executable(AudioForgePlaybackTimelineTests
         App/PlaybackTimeline.swift
         Tests/Playback/playback_timeline_test.swift
