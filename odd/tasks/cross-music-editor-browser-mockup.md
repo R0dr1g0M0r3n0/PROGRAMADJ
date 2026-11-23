@@ -258,3 +258,5 @@ Parent reviews the Source Check visual slice; collect design feedback before con
 - Build: `cmake --build build --config Debug --target AudioForge AudioForgeSourceCheckTests` — exit 0, `BUILD SUCCEEDED`.
 - CTest: `ctest --test-dir build -C Debug -R '^AudioForgeSourceCheckTests$' --output-on-failure` — exit 0, 1/1 passed.
 - `git diff --check` — exit 0. `CMakeLists.txt` required no changes; generated project files were not edited.
+- RDD: off globally; no native review transaction was started.
+- Work-unit commit: `41ea6939613eec7606a8be9cad7db835ef019d03` (`feat(source-check): add visible library sidebar`); local only, not pushed.
