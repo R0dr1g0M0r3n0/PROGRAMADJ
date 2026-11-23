@@ -1,4 +1,122 @@
+import Foundation
 import SwiftUI
+
+struct SourceCheckAuthorizedMediaSummary: Codable, Equatable {
+    let id: String
+    let name: String
+}
+
+enum SourceCheckBridgeDataSource: String, Codable {
+    case synthetic
+}
+
+struct SourceCheckBridgeState: Codable, Equatable {
+    static let currentVersion = 1
+
+    let contractVersion: Int
+    private(set) var selectedSyntheticFolder: SourceCheckFolder
+    private(set) var authorizedMedia: [SourceCheckAuthorizedMediaSummary]
+    let dataSource: SourceCheckBridgeDataSource
+
+    init() {
+        contractVersion = Self.currentVersion
+        selectedSyntheticFolder = .allMusic
+        authorizedMedia = []
+        dataSource = .synthetic
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case contractVersion, selectedSyntheticFolder, authorizedMedia, dataSource
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let version = try values.decode(Int.self, forKey: .contractVersion)
+        guard version == Self.currentVersion else {
+            throw SourceCheckBridgeContractError.unsupportedVersion(version)
+        }
+        contractVersion = version
+        selectedSyntheticFolder = try values.decode(SourceCheckFolder.self, forKey: .selectedSyntheticFolder)
+        authorizedMedia = try values.decode([SourceCheckAuthorizedMediaSummary].self, forKey: .authorizedMedia)
+        dataSource = try values.decode(SourceCheckBridgeDataSource.self, forKey: .dataSource)
+    }
+
+    mutating func selectSyntheticFolder(_ folder: SourceCheckFolder) {
+        selectedSyntheticFolder = folder
+    }
+
+    mutating func recordAuthorizedMedia(_ media: [SourceCheckAuthorizedMediaSummary]) {
+        authorizedMedia = media
+    }
+}
+
+enum SourceCheckBridgeContractError: Swift.Error, Equatable {
+    case unsupportedVersion(Int)
+}
+
+protocol SourceCheckAgentControlTransport {
+    func send(request: Data, timeoutSeconds: Int) throws -> Data
+}
+
+struct SourceCheckAgentControlClient {
+    private let transport: SourceCheckAgentControlTransport
+
+    init(transport: SourceCheckAgentControlTransport) {
+        self.transport = transport
+    }
+
+    func authorizeFolder() throws -> [SourceCheckAuthorizedMediaSummary] {
+        let response = try transport.send(
+            request: SourceCheckAgentControlFolderAuthorization.makeRequest(),
+            timeoutSeconds: SourceCheckAgentControlFolderAuthorization.timeoutSeconds
+        )
+        return try SourceCheckAgentControlFolderAuthorization.decodeResponse(response)
+    }
+}
+
+enum SourceCheckAgentControlFolderAuthorization {
+    enum Error: Swift.Error, Equatable {
+        case invalidResponse
+        case unsupportedVersion
+        case remoteStatus(String)
+    }
+
+    static let protocolVersion = 1
+    static let timeoutSeconds = 120
+
+    // Keep this payload aligned with Agent Control v1; the current API does not expose folder identity.
+    static func makeRequest() -> Data {
+        Data(#"{"command":"media.authorize_folder","version":1}"#.utf8)
+    }
+
+    static func decodeResponse(_ response: Data) throws -> [SourceCheckAuthorizedMediaSummary] {
+        guard let object = try? JSONSerialization.jsonObject(with: response),
+              let payload = object as? [String: Any],
+              let version = payload["version"] as? NSNumber,
+              CFGetTypeID(version) != CFBooleanGetTypeID(),
+              version.doubleValue.isFinite,
+              version.doubleValue.rounded(.towardZero) == version.doubleValue else {
+            throw Error.invalidResponse
+        }
+        guard version.intValue == protocolVersion else { throw Error.unsupportedVersion }
+        guard let status = payload["status"] as? String else { throw Error.invalidResponse }
+        guard status == "completed" else { throw Error.remoteStatus(status) }
+        guard let values = payload["media"] as? [[String: Any]] else { throw Error.invalidResponse }
+
+        var seenIDs = Set<String>()
+        return try values.map { value in
+            guard let id = value["id"] as? String,
+                  !id.isEmpty,
+                  id.utf8.count <= 64,
+                  let name = value["name"] as? String,
+                  !name.isEmpty,
+                  seenIDs.insert(id).inserted else {
+                throw Error.invalidResponse
+            }
+            return SourceCheckAuthorizedMediaSummary(id: id, name: name)
+        }
+    }
+}
 
 enum SourceCheckMode: String, CaseIterable, Identifiable {
     case spek
@@ -192,7 +310,7 @@ struct SourceCheckColumnWidths {
     }
 }
 
-enum SourceCheckFolder: String, CaseIterable, Identifiable {
+enum SourceCheckFolder: String, CaseIterable, Codable, Identifiable {
     case allMusic
     case music
     case house

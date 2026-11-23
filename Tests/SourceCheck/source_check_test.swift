@@ -11,6 +11,11 @@ enum SourceCheckTests {
         testFolderSidebarUsesSpanishSyntheticDemoFolders()
         testFolderSidebarStartsWithAllMusicSelectedAndCanSelectFolder()
         testFolderSelectionScopesTracksToSelectedFolder()
+        testAgentControlFolderAuthorizationUsesVersionedExistingCommand()
+        testAgentControlFolderAuthorizationDecodesOnlyAuthorizedMediaSummaries()
+        testAgentControlFolderAuthorizationPreservesRemoteAndProtocolErrors()
+        testAgentControlClientUsesTheExistingAuthorizationPathAndTimeout()
+        testSourceCheckBridgeStateKeepsSyntheticFolderSelectionSeparateFromAuthorization()
         print("SourceCheckTests passed")
     }
 
@@ -75,6 +80,124 @@ enum SourceCheckTests {
         navigation.select(.music)
         expect(navigation.includes(trackFolder: "Música/Techno"), "the music root must include nested demo folders")
         expect(!navigation.includes(trackFolder: "Descargas"), "the music root must exclude the downloads demo folder")
+    }
+
+    private static func testAgentControlFolderAuthorizationUsesVersionedExistingCommand() {
+        let request = SourceCheckAgentControlFolderAuthorization.makeRequest()
+        let fields = try! JSONSerialization.jsonObject(with: request) as! [String: Any]
+
+        expect(fields["version"] as? Int == 1, "the native Source Check bridge must use Agent Control protocol version 1")
+        expect(fields["command"] as? String == "media.authorize_folder", "the bridge must reuse the existing folder authorization command")
+        expect(Set(fields.keys) == ["version", "command"], "folder authorization must not add undocumented request fields")
+        expect(SourceCheckAgentControlFolderAuthorization.timeoutSeconds == 120, "folder authorization must retain the API's documented 120-second picker timeout")
+    }
+
+    private static func testAgentControlFolderAuthorizationDecodesOnlyAuthorizedMediaSummaries() {
+        let response = #"{"version":1,"status":"completed","media":[{"id":"media-1","name":"Synthetic Track"}]}"#.data(using: .utf8)!
+        let media = try! SourceCheckAgentControlFolderAuthorization.decodeResponse(response)
+
+        expect(media == [SourceCheckAuthorizedMediaSummary(id: "media-1", name: "Synthetic Track")], "the bridge must decode only the existing API's authorized media summaries")
+        expect(media.first?.id != "folder-1", "authorized media IDs must not be misrepresented as selected folder IDs")
+    }
+
+    private static func testAgentControlFolderAuthorizationPreservesRemoteAndProtocolErrors() {
+        let unauthorized = #"{"version":1,"status":"unauthorized"}"#.data(using: .utf8)!
+        let cancelled = #"{"version":1,"status":"cancelled"}"#.data(using: .utf8)!
+        let unavailable = #"{"version":1,"status":"unavailable"}"#.data(using: .utf8)!
+        let unsupportedVersion = #"{"version":2,"status":"completed","media":[]}"#.data(using: .utf8)!
+
+        expectFailure(.remoteStatus("unauthorized"), from: unauthorized)
+        expectFailure(.remoteStatus("cancelled"), from: cancelled)
+        expectFailure(.remoteStatus("unavailable"), from: unavailable)
+        expectFailure(.unsupportedVersion, from: unsupportedVersion)
+    }
+
+    private static func testAgentControlClientUsesTheExistingAuthorizationPathAndTimeout() {
+        let response = #"{"version":1,"status":"completed","media":[]}"#.data(using: .utf8)!
+        let transport = RecordingSourceCheckTransport(response: response)
+        let client = SourceCheckAgentControlClient(transport: transport)
+        _ = try! client.authorizeFolder()
+
+        let fields = try! JSONSerialization.jsonObject(with: transport.request!) as! [String: Any]
+        expect(fields["command"] as? String == "media.authorize_folder", "the client must call the existing Agent Control folder authorization operation")
+        expect(transport.timeoutSeconds == 120, "the client must pass the API's picker timeout to its transport")
+
+        let failureTransport = RecordingSourceCheckTransport(error: TestTransportError.timedOut)
+        do {
+            _ = try SourceCheckAgentControlClient(transport: failureTransport).authorizeFolder()
+            fatalError("transport timeouts must not be hidden as an empty authorized-media result")
+        } catch let error as TestTransportError {
+            expect(error == .timedOut, "transport errors must propagate unchanged")
+        } catch {
+            fatalError("expected the original transport timeout, got \(error)")
+        }
+    }
+
+    private static func testSourceCheckBridgeStateKeepsSyntheticFolderSelectionSeparateFromAuthorization() {
+        var state = SourceCheckBridgeState()
+        state.selectSyntheticFolder(.house)
+        state.recordAuthorizedMedia([SourceCheckAuthorizedMediaSummary(id: "media-1", name: "Track")])
+
+        expect(state.contractVersion == 1, "the shared Source Check bridge state must have an explicit schema version")
+        expect(state.selectedSyntheticFolder == .house, "API authorization must not replace the currently selected synthetic folder")
+        expect(state.authorizedMedia.count == 1, "the bridge state must retain authorization summaries independently")
+        expect(state.dataSource == .synthetic, "quality rows must remain marked synthetic until real analysis is implemented")
+
+        let encoded = try! JSONEncoder().encode(state)
+        let decoded = try! JSONDecoder().decode(SourceCheckBridgeState.self, from: encoded)
+        expect(decoded == state, "the versioned Source Check bridge state must round-trip")
+
+        let unsupportedState = #"{"contractVersion":2,"selectedSyntheticFolder":"house","authorizedMedia":[],"dataSource":"synthetic"}"#.data(using: .utf8)!
+        do {
+            _ = try JSONDecoder().decode(SourceCheckBridgeState.self, from: unsupportedState)
+            fatalError("the bridge state must reject unsupported schema versions")
+        } catch let error as SourceCheckBridgeContractError {
+            expect(error == .unsupportedVersion(2), "unsupported bridge schema versions must remain explicit")
+        } catch {
+            fatalError("expected a typed bridge version error, got \(error)")
+        }
+    }
+
+    private enum TestTransportError: Swift.Error, Equatable {
+        case timedOut
+    }
+
+    private final class RecordingSourceCheckTransport: SourceCheckAgentControlTransport {
+        let response: Data?
+        let error: TestTransportError?
+        private(set) var request: Data?
+        private(set) var timeoutSeconds: Int?
+
+        init(response: Data) {
+            self.response = response
+            error = nil
+        }
+
+        init(error: TestTransportError) {
+            response = nil
+            self.error = error
+        }
+
+        func send(request: Data, timeoutSeconds: Int) throws -> Data {
+            self.request = request
+            self.timeoutSeconds = timeoutSeconds
+            if let error { throw error }
+            return response!
+        }
+    }
+
+    private static func expectFailure(
+        _ expected: SourceCheckAgentControlFolderAuthorization.Error,
+        from response: Data
+    ) {
+        do {
+            _ = try SourceCheckAgentControlFolderAuthorization.decodeResponse(response)
+            fatalError("expected Agent Control folder authorization to fail with \(expected)")
+        } catch let error as SourceCheckAgentControlFolderAuthorization.Error {
+            expect(error == expected, "Agent Control failures must retain their typed status")
+        } catch {
+            fatalError("expected a typed Agent Control failure, got \(error)")
+        }
     }
 
     private static func expect(_ condition: @autoclosure () -> Bool, _ message: String) {

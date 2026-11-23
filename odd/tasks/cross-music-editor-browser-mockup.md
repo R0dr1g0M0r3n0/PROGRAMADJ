@@ -260,3 +260,35 @@ Parent reviews the Source Check visual slice; collect design feedback before con
 - `git diff --check` — exit 0. `CMakeLists.txt` required no changes; generated project files were not edited.
 - RDD: off globally; no native review transaction was started.
 - Work-unit commit: `41ea6939613eec7606a8be9cad7db835ef019d03` (`feat(source-check): add visible library sidebar`); local only, not pushed.
+
+### NATIVE-SOURCE-CHECK-API-BRIDGE (authorized integration)
+- Objective: connect the native Source Check/Fakin' The Funk interface to the existing Agent Control API without replacing the UI with mock-only actions.
+- Scope: map existing command/state API capabilities to Source Check navigation, folder selection, search/filter, table selection, column sizing, and mode switching; preserve synthetic fixtures until real media commands are explicitly wired.
+- Constraints: reuse the existing API contract, keep authorization/timeouts/errors visible, no inline multi-file implementation, no user audio or remote actions.
+- Route: delegated read-only API mapping followed by delegated writer.
+- Checklist:
+  - [x] Map existing API commands/state to UI actions and identify gaps.
+  - [x] Add a versioned native bridge/adapter seam and focused tests for the existing folder-authorization command.
+  - [ ] Connect the seam to the real Agent Control/XPC transport and verify an authorization round-trip in-app.
+  - [x] Verify request version/shape, the API's 120-second timeout handoff, typed response-status handling, transport-error propagation, and synthetic-state isolation.
+
+#### NATIVE-SOURCE-CHECK-API-BRIDGE implementation record (2026-11-23)
+- Branch relationship: UI worktree is `feature/cross-music-editor-browser-mockup` at `bdcc8cb`; API source is `feature/agent-control-api-pd194` at `56c304c`; merge base `ad57c1f`; left/right divergence is 73/105 commits. A wholesale merge is rejected as unnecessarily broad.
+- Initial integration hypothesis (not yet implemented): selectively transplant the API's production AgentControl/XPC/LaunchAgent/application source and relevant tests/CMake wiring, then add a narrow shared Source Check state bridge. Keep existing UI `AudioForgeApp.swift`, playback, SourceCheck view, CMake settings, and unrelated dirty files; do not import unrelated branch history or replace current UI/playback implementation. Do not hand-edit generated Xcode project files.
+- Verified routing constraint: repository mapping used `exec_command` and a read-only delegated mapper. Strict TDD is enabled by workspace `AGENTS.md`. Do not invent `source_check.*` endpoints until their semantics are supported by an agreed API contract. Current Source Check folders/rows remain synthetic; no real analysis/audio or remote requests.
+- API documented focused checks to execute exactly: `cmake --build build/pd194 --config Debug --target AudioForgeAgentControlCommandTests`; `ctest --test-dir build/pd194 -C Debug --output-on-failure --no-tests=error -R '^AudioForgeAgentControlCommandTests$'`; `git diff --check`.
+- Checklist:
+  - [x] Inspect branch relationship, current task record, API command/dispatcher/lifecycle, UI Source Check state, and exact API test commands.
+  - [ ] Selectively integrate only required Agent Control runtime and CMake/tests; preserve dirty worktree changes.
+  - [ ] Add strict RED tests for versioned Source Check commands, state snapshot, invalid inputs, and shared UI state.
+  - [ ] Implement shared bridge for mode, demo folder, search/filter, selected row, and column widths; propagate typed API failures and retain synthetic fallback.
+  - [ ] GREEN/REFACTOR; run exact API focused tests plus Source Check, requested CMake configure/build and CTest; record all outcomes and gaps.
+  - [ ] Commit only scoped API/UI bridge paths with a Conventional Commit; do not push.
+
+#### Bounded adapter slice (2026-11-23)
+- The native branch does not contain the Agent Control/XPC transport. The API branch is 105 commits ahead and has overlapping `App/AudioForgeApp.swift`, bridging-header, and CMake wiring, so importing its live runtime is not a safe one-slice transplant.
+- The existing protocol v1 command `media.authorize_folder` opens a folder picker and returns opaque per-file `{id,name}` summaries; it does not expose folder IDs or a folder-tree/selection API. `media.load` is playback and is not used for Source Check selection.
+- Added an injectable transport seam that sends the exact existing v1 authorization request, passes the existing 120-second timeout, decodes only the API's media summaries, preserves remote statuses and thrown transport errors, and rejects unsupported/malformed versions. Added a Codable v1 bridge-state contract that keeps synthetic folder selection/data provenance separate from authorized-media summaries. No UI control invokes the seam yet; the app remains synthetic-only and no user folder/audio was opened.
+- Strict TDD: RED — `cmake --build build --config Debug --target AudioForgeSourceCheckTests` failed because the bridge contract/adapter symbols were absent. GREEN/REFACTOR — same target build succeeded; `ctest --test-dir build -C Debug -R '^AudioForgeSourceCheckTests$' --output-on-failure` passed 1/1; `cmake --build build --config Debug --target AudioForge` succeeded; `git diff --check` passed.
+- API-branch verification unavailable from this worktree: `cmake --build build/pd194 --config Debug --target AudioForgeAgentControlMediaTests AudioForgeAgentControlCommandTests` exited 65 because `AudioForgeStudio.xcodeproj` has no `AudioForgeAgentControlMediaTests` target; `ctest --test-dir build/pd194 -C Debug --output-on-failure --no-tests=error -R '^(AudioForgeAgentControlMediaTests|AudioForgeAgentControlCommandTests)$'` exited 8 with “No tests were found!!!”.
+- Remaining: selectively integrate the actual API/XPC runtime, expose a folder identity/selection contract (or consciously keep folder selection local), wire the Source Check UI to that runtime, and verify a real authorization round-trip. This slice is the tested seam, not a claim that the app is already live-linked to XPC.
