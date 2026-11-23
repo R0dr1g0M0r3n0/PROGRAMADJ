@@ -15,12 +15,17 @@ Text descriptions and static concepts are insufficient for the user to judge scr
 - Apply one coherent, Helium-inspired visual system across all workspaces (content-first hierarchy, music-library/listening affordances, consistent surfaces, type, density, controls, and states), while keeping the dark studio palette and each editing workflow's specialized layout.
 - Use Helium as inspiration, not a pixel-perfect copy; retain Cross Music Editor branding and original workflow semantics.
 - The change must be perceptible in a same-size before/after comparison; small token/spacing adjustments alone do not satisfy the reference request.
+- Current objective (UI-6): implement the user-narrowed large-desktop Source Check slice first. Keep the rest of the five-step per-track shell/navigation intact, but do not iterate the other stages in this slice. Source Check is read-only and Spek-inspired: a prominent synthetic time-frequency spectrogram, explicit current codec facts, a separate possible-lossy-provenance explanation, and a visual-only player. The complete five-step shell remains the broader UI-6 acceptance target and is not complete from this slice alone.
+- The existing shell follows Antigravity/VS Code panel behavior; this Source Check slice preserves its activity bar, Explorer, editor tabs/breadcrumbs, canvas, optional Inspector, and status bar. No audio import, playback, processing, or backend behavior is allowed.
 
 ## Constraints
 - This is a review prototype, not approval of final design or app architecture.
 - Do not modify the native app, Jira, remote repositories, or audio-processing code.
-- No dependencies, external assets, network calls, or user data.
+- No external assets, runtime network calls, or user data. The user explicitly authorized a minimal local React/ReactDOM setup for UI-6 Source Check only: pin React 18.3.1 and ReactDOM 18.3.1 under `prototypes/ui-shell/`, load their local UMD builds, and keep the rest of the classic-script shell unchanged. Install with `npm ci --offline --prefix prototypes/ui-shell` when the npm cache is populated. Read-only consultation of user-linked skill references is allowed for design guidance; the prototype must be offline at runtime.
 - Preserve existing untracked `.atl/` content.
+- Preserve protected untracked `.vscode/` and `docs/design/cross-ui-mockup/` content and all unrelated dirty work; inspect existing prototype changes before any future implementation edit and do not reset or overwrite the baseline blindly.
+- The current authorization is limited to the isolated local-browser prototype. Do not implement the native application, create/update Jira, perform remote operations, or add audio backend, playback, or processing behavior.
+- This assignment remains handoff-only: no commit or push unless the parent explicitly authorizes it later.
 - Strict TDD is enabled; require observed RED, GREEN, then REFACTOR.
 - TDD source: user-provided AGENTS.md. Runner: Node built-in test runner (`node --test prototypes/ui-shell/*.test.mjs`).
 
@@ -37,6 +42,20 @@ Text descriptions and static concepts are insufficient for the user to judge scr
 
 - Task UI-4: delegated direct — shell navigation, collection state/markup, CSS, and regressions span multiple non-trivial files. One local work-unit commit; no PR or push. The composition and its tests may exceed the advisory 400-line review heuristic.
 
+- Task UI-5: delegated direct — apply a skill-guided, visibly perceptible professional UI pass across the existing shell and specialist workspaces; preparation spans multiple prototype files and should be done by the writer before changing code. Design contract: keep a dark-blue audio-workstation identity; use a focused track/waveform-led hierarchy and purposeful screen-specific layouts rather than generic SaaS cards; use deliberate type/data hierarchy and restrained, meaningful accents; keep interactions, audio semantics, and offline/local-only constraints. Use the user-provided Anthropic `frontend-design`, UI UX Pro Max, and Vercel `web-design-guidelines` references as guidance, not copyable templates. Do not commit or push under the user's handoff-only constraint.
+
+- Task UI-6: delegated direct — use reviewable visual slices. The current implementation slice is only the desktop Source Check screen: isolate it in React/ReactDOM 18.3.1, preserve the existing classic-script shell for other stages, and add no runtime network dependency. Strict TDD (source: user-provided `AGENTS.md`; exact suite: `node --test prototypes/ui-shell/*.test.mjs`) requires observed RED → GREEN → REFACTOR. No commit or push.
+
+## UI-6.SC-FTF delegated subtasks
+- [x] UI-6.SC-FTF.1 — Source Check desktop layout: split the Fakin The Funk-inspired composition into bounded panel regions without changing native code. RED: added a structural layout test and observed the missing library rail (36/37 passed). GREEN: added the static synthetic library rail and Source Check desktop column sizing; suite passed (37/37). REFACTOR: tightened the desktop-column assertion and reran the full suite (37/37); `git diff --check` passed.
+- [x] UI-6.SC-FTF.2 — Folder tree: synthetic folder navigation and current-path state.
+- [x] UI-6.SC-FTF.3 — File table: synthetic file rows, search, sorting affordances, and selection.
+- [x] UI-6.SC-FTF.4 — Quality states: demo-only status icons, labels, and evidence mapping.
+- [x] UI-6.SC-FTF.5 — Preview pane: added synthetic album-art placeholder and selected-file metadata beside the file table; central selection updates the preview. RED: 41/42 tests passed; the preview assertion failed because the pane was missing. GREEN: 42/42 passed. REFACTOR: added desktop/narrow layout assertions; 42/42 passed and `git diff --check` passed.
+- [x] UI-6.SC-FTF.6 — Bottom transport: visual transport and technical metadata strip.
+- [x] UI-6.SC-FTF.7 — React integration: synchronize selected file, Source Check spectrogram facts, and breadcrumb.
+- [x] UI-6.SC-FTF.8 — TDD and visual verification: RED → GREEN → REFACTOR, diff check, and desktop browser review.
+
 ## Acceptance criteria
 - Local browser renders a polished dark Cross Music Editor shell.
 - User can switch among six named workspace screens and see a distinct representative view for each.
@@ -47,19 +66,60 @@ Text descriptions and static concepts are insufficient for the user to judge scr
 - Tests pass; mockup remains isolated from the native application.
 - The listening/library/playlist surfaces and all six workspaces share a deliberate design system, while high-signal editing controls and waveform workspaces remain immediately scannable.
 - The Library has a clearly recognizable music-manager composition for playlists and listening, not merely the previous workspace shell with small styling refinements.
+- The UI has a visibly more intentional, product-specific visual identity than a palette-only reskin, with hierarchy and treatments appropriate to a professional audio workstation across all six workspaces.
+- Existing user-facing interactions, semantic waveform/cue colors, keyboard access, contrast, and responsive behavior remain correct; no external assets/fonts, runtime network dependency, audio playback, or audio processing are introduced. The only allowed runtime packages are the pinned local React/ReactDOM used by the Source Check slice.
+- The active UI-6 shell presents the ordered five-step per-track flow: Source Check, Restoration, Warp, Hot Cues / Grid Edit, and Tags. Source Check is explicitly read-only and precedes processing; all content is synthetic, with no processing or playback claims.
+- Restoration visibly groups RX-style restoration modules and exposes an Audacity-style sample-pencil affordance; Warp presents an Ableton-style clip view; Hot Cues / Grid Edit presents a rekordbox-inspired cue/grid editor tied to the same authoritative warp/grid map; Tags edits and saves metadata for the selected final version.
+- Users can navigate between the five workspaces and operate visible shell controls. Panels can be selected, moved left/right, resized, and collapsed/expanded with clear state feedback; layout choices persist independently per workspace and Reset Layout restores defaults.
+- The shell remains local/offline, uses synthetic data, and makes no claims of audio playback, processing, or backend functionality. The prior six-workspace criteria remain historical context for UI-1 through UI-5, not the current UI-6 acceptance target.
+- The desktop Source Check slice presents a large labeled time-frequency spectrogram; source facts distinguish WAV container, PCM codec, bit depth, sample rate, stereo channels, and bitrate; possible lossy provenance is explicitly indeterminate and not inferred from the current codec.
+- The Source Check player is React state-driven and synthetic only: play/pause, seek/time, volume/mute, and visible status change; no audio media or sound output is used.
+- Keyboard-operable semantic controls, visible focus, accessible names/state feedback, responsive layout, and reduced-motion behavior are retained or verified for the new shell.
 
 ## Checks
 - RED: run `node --test prototypes/ui-shell/*.test.mjs` before UI implementation and record the failing assertion.
 - GREEN/REFACTOR: run the same command after implementation and refactor.
 - Parent spot-checks the final UI test command and opens the prototype in a local browser for visual inspection.
+- UI-6 implementation must first run `node --test prototypes/ui-shell/*.test.mjs` and record a concrete failing assertion (RED), then make the smallest implementation that passes (GREEN), then refactor while rerunning the same suite (REFACTOR). The exact existing suite is preserved; the local package also offers `npm test --prefix prototypes/ui-shell`.
+- UI-6 browser checks: verify ordered workspace navigation; source-check read-only state; visible feedback for panel selection/move/resize/collapse; independent per-workspace layout persistence and Reset Layout; selected-final-version tag edit/save state; and no audio/backend claims or external network requests.
+- UI-6 accessibility/responsive checks: keyboard-only operation and visible focus, semantic names and expanded/selected states, narrow/laptop viewport behavior without page-wide horizontal overflow, and reduced-motion behavior. Record any manual screen-reader or cross-browser checks not performed.
+- UI-6 change inspection must preserve the existing dirty prototype baseline and protected `.atl/`, `.vscode/`, and `docs/design/cross-ui-mockup/` content. Do not stage or commit in this assignment.
 
 ## Progress
 - [x] UI-1: Finished the six interactive workspaces, dark waveform-first styling, continuous pencil strokes with undo, and offline preview instructions.
 - [x] UI-2: Inspected the DJ Preparation, Warp, and Sample Repair layouts in Chromium and smoke-tested all six workspaces.
 - [x] UI-3: Apply the user's Helium-inspired visual language consistently to the library/listening experience and all editing workspaces; preserve audio-specific hierarchy and dark mode.
 - [x] UI-4: Reopened after the user's feedback and redesigned the Library/listening composition to be visibly distinct; retained specialist workflows and captured same-viewport before/after evidence.
+- [x] UI-5: Applied a substantive, visibly perceptible design pass informed by the three user-linked skill repositories; preserved specialist layouts, signal semantics, offline behavior, and keyboard access.
+- [ ] UI-6: Replace the older six-workspace direction with a navigable five-step per-track editor shell, movable/resizable/collapsible panels, per-workspace layout persistence and reset, and synthetic-only interaction feedback; keep implementation local/offline and do not add audio/backend behavior.
+
+### UI-6 Source Check visual slice
+- [x] Build the large desktop Source Check canvas in the preserved VS Code/Antigravity-style shell; keep the remaining stage navigation intact.
+- [x] Use isolated React/ReactDOM 18.3.1 with local UMD assets and React `useState`/`useEffect`; no CDN or runtime network.
+- [x] Show synthetic Spek-inspired spectrogram, internally consistent source/codec facts, explicit indeterminate lossy provenance, and an audio-silent visual player.
+- [x] Verify player state changes and keyboard focus in Chromium at 1440 × 1000; capture screenshots under `/tmp`.
+- [ ] UI-6 overall remains open: remaining five-step shell behavior, specialized panels, layout persistence/reset, and the full acceptance set still need proof.
+
+### UI-6 actionable checklist
+- [ ] UI-6.1: Inspect and preserve the current dirty prototype baseline and protected/unrelated work before implementation; document which existing files are already modified without resetting or overwriting them.
+- [ ] UI-6.2: Add regression tests for the five-step navigation, read-only Source Check, specialized Restoration/Warp/Hot Cues-Grid/Tags views, and selected-final-version metadata edit/save state; observe and record RED before implementation.
+- [ ] UI-6.3: Implement the five-step shell and visible synthetic interaction states, including panel select/move/resize/collapse behavior, independent per-workspace layout persistence, and Reset Layout.
+- [ ] UI-6.4: Verify GREEN then REFACTOR with `node --test prototypes/ui-shell/*.test.mjs`; perform local browser, keyboard/focus, responsive, persistence/reset, offline/no-audio-claims checks and record evidence and unperformed audits.
+- [ ] UI-6.5: Read back the task document and Engram mirror, preserve the worktree and protected content, and return the completed local handoff for parent review; no commit or push absent explicit authorization.
+- [x] UI-6.SC-LIBRARY: Add a synthetic Finder-like folder/library browser to the existing Source Check right inspector, with scoped track rows, illustrative health statuses/evidence, and selection-driven Source Check track details. Route: bounded single-writer retry. Objective: let the user inspect the synthetic tracks in a selected library folder while retaining the existing spectrogram and silent player. Acceptance: (1) the inspector offers clearly segmented Library/Health navigation; (2) a synthetic folder tree and current folder path scope the displayed file rows; (3) every row shows Healthy, Review, or Poor plus explicit demo-only evidence; (4) selecting a row updates the central Source Check filename, artist, and duration without editing `source-check.react.js`; (5) the central spectrogram and visual-only player remain intact, with no user media, sound, or external requests. Verification: `node --test prototypes/ui-shell/*.test.mjs` (strict RED → GREEN → REFACTOR), then `git diff --check`; browser automation was explicitly excluded.
+- [x] UI-6.SC-SHELL-FIDELITY: Correct the Source Check shell toward the supplied VS Code/Antigravity hierarchy without changing product behavior. Kept the macOS window strip, compact command center, Explorer/Open Editors, editor tabs and breadcrumbs, canvas, bottom IDE panel, optional Inspector, and status bar; aligned surfaces to VS Code dark neutrals with blue active/focus/status accents, corrected the Explorer accessible name, and gave laptop widths more canvas by reducing sidebar/Inspector tracks and ellipsizing Open Editors. Preserved the synthetic library, Source Check, transport, and React behavior. TDD: baseline 47/47; focused RED 0/1 (Explorer identity assertion exposed `Library folders`); GREEN 48/48; REFACTOR 48/48 plus final full suite and `git diff --check` passing. Firefox headless visual checks at 1440×1000 and 1280×720; captures: `/tmp/cross-music-shell-final-1440.png`, `/tmp/cross-music-shell-final-1280.png`. No commit/push.
 
 ## Verification evidence
+- UI-6.SC-FTF.8 leaf re-verification (2026-11-23): `node --test prototypes/ui-shell/*.test.mjs` exited 0 (45 passed, 0 failed, 0 skipped); `git diff --check` exited 0. Local Chromium/Playwright at `http://127.0.0.1:18766/prototypes/ui-shell/` confirmed folder selection (`Music` → `Music/House`), folder-scoped table/search (`signal` → one row), quality labels/evidence, selected-file preview and breadcrumb/React heading/duration/quality synchronization (`After the Signal.wav`, 04:04, Review), visual-only preview and demo transport state changes, zero audio/video elements, zero console warnings/errors, and seven localhost-only resource requests. Screenshots: `/tmp/ui6leaf-full.png`, `/tmp/ui6leaf-1280-top.png`, `/tmp/ui6leaf-final-1440.png`. **Blocked:** at 1440 × 1000, `.source-quality-fact` occupies 848 × 244 px starting y=727 while its text is at y=729, leaving a large blank band and pushing the 790 × 272 spectrogram to y=972 (below the viewport); the quality label and evidence render without separation (`ReviewDemo fixture...`). At 1280 × 720, the same fact collapses to zero height and its text starts at y=746, overlapping the spectrogram that starts at y=745. Layout/visual coherence is not verified despite passing structural tests. Semantic names and pressed states are present; manual screen-reader and cross-browser audits were not performed. No source files were changed by this verifier.
+- UI-6 Source Check baseline: `node --test prototypes/ui-shell/*.test.mjs` exited 0 (32 passed, 0 failed, 0 skipped).
+- UI-6 Source Check RED: same command exited 1 (32 passed, 2 failed of 34); first missing behavior was `react.production.min.js` not loaded, and the Source Check spectrogram/player component file did not exist.
+- UI-6 Source Check GREEN: `node --test prototypes/ui-shell/*.test.mjs` exited 0 (34 passed, 0 failed, 0 skipped) after the isolated React component and local runtime setup.
+- UI-6 Source Check data correction RED: an added regression assertion for PCM/WAV 24-bit, 44.1 kHz stereo bitrate failed because the initial illustrative bitrate was 1,411 kb/s; corrected it to 2,117 kb/s and separated the WAV container from PCM codec.
+- UI-6 Source Check REFACTOR: `npm ci --offline --prefix prototypes/ui-shell` succeeded using the local npm cache (5 packages added; 0 vulnerabilities); then the exact existing suite exited 0 (34 passed, 0 failed, 0 skipped). `git diff --check` passed.
+- UI-6 Source Check browser proof: Chromium via Playwright CLI over `http://127.0.0.1:18765/prototypes/ui-shell/` at 1440 × 1000. Verified IDE regions and five-step navigation, prominent spectrogram, source/codec/provenance facts, play→running and pause→paused status/time changes, seek and volume changes, mute state, and visible keyboard focus (2 px cyan outline). Console reported 0 errors and 0 warnings; browser resource list contained only localhost requests; zero audio/video elements.
+- UI-6 Source Check screenshots: `/tmp/cross-music-editor-source-check-1440.png` (final paused state), `/tmp/cross-music-editor-source-check-playing-1440.png` (running timeline), `/tmp/cross-music-editor-source-check-controls-1440.png` (seek/volume/mute interaction state).
+- UI-6 Source Check browser limitation: initial port 8765 was already bound by a local `Live` process and returned JSON-RPC (`ERR_INVALID_HTTP_RESPONSE`); switched the local HTTP server to port 18765 and verification succeeded. Only desktop 1440 × 1000 in one Chromium session was checked; no responsive, cross-browser, screen-reader, or physical-audio test was performed.
+- UI-6.SC-LIBRARY bounded retry: baseline `node --test prototypes/ui-shell/*.test.mjs` exited 0 (36 passed, 0 failed) before the slice-specific regression assertion. RED: the same suite exited 1 (35 passed, 1 failed); assertion: `Expected the selected demo filename to update the editor breadcrumb`. GREEN: the suite exited 0 (36 passed, 0 failed) after selected-file updates also refreshed `#breadcrumb-file`. REFACTOR: the suite exited 0 (36 passed, 0 failed) after extracting the selected filename once for both the Source Check title and breadcrumb. Final `git diff --check` exited 0 with no whitespace errors. Browser automation was not run per instruction.
 - Recovery baseline: the previous writer left four uncommitted prototype files. Chromium loaded `DJ Preparation` directly from `file://`, but reported the linked stylesheet missing.
 - Delegated TDD with `node --test prototypes/ui-shell/*.test.mjs`: recovery baseline 8 passed / 0 failed; RED 8 passed / 3 failed; GREEN 11 passed / 0 failed; REFACTOR 11 passed / 0 failed. RED assertions: `Expected the linked studio.css to exist beside index.html`, `Expected a stroke operation that fills gaps between pointer events`, and `Expected a reversible pencil stroke operation`.
 - Parent-observed RED, before styling: `node --test prototypes/ui-shell/*.test.mjs` exited 1 (11 tests: 10 passed, 1 failed). Assertion: `Expected the linked studio.css to exist beside index.html`.
@@ -86,5 +146,63 @@ Text descriptions and static concepts are insufficient for the user to judge scr
 - UI-4 work-unit commit: `b02e886db24e8980063f24a3205ee00b6c3f7bd9` (`feat(ui): redesign Cross Music Editor library layout`), local only; no push.
 - Current local preview was opened in Chrome and AppleScript confirmed the exact `file://` URL is loaded in the visible frontmost window.
 
+- UI-5 TDD: RED at 22 passed / 3 failed; first structural checkpoint at 24 / 1; GREEN and REFACTOR at 25 / 0; corrective RED at 24 / 3; corrective GREEN and REFACTOR at 27 / 0. Parent spot-check and independent verifier each passed `node --test prototypes/ui-shell/*.test.mjs` at 27 / 0. `git diff --check` passed.
+- UI-5 composition: Library now leads with a searchable track register and distinct deterministic demo-waveform silhouettes; albums are secondary. DJ Preparation moves transport above the timeline; Restoration pairs its event map and selected-event context around the signal; Warp groups arrangement, clip detail, and anchors; Sample Repair gives the pencil canvas priority with controls docked below; Analysis places version readings beside the spectrum.
+- UI-5 skill application: Anthropic `frontend-design` informed the waveform-led, product-specific feature and rejection of generic ornament; UI UX Pro Max informed dark, dense media-workstation fit and semantic token hierarchy (its generic light/landing result was rejected as mismatched); Vercel web-interface guidelines informed the named track-register region, tabular numerals, dark-theme metadata, reduced motion, contrast, labels, and visible focus.
+- UI-5 verification: independent Chromium review compared all six workspaces before/after at 1440×1000 and 390×844. No page-wide overflow was observed at ten widths from 320–1440 px; keyboard/ARIA smoke checks, reduced-motion suppression, offline local-only requests, and no-console-error checks passed. Frequency bands, cues, and signal palettes remain distinct. No screen-reader test or 2× text-size test was performed.
+- UI-5 follow-up: CSS still contains a few late rules that override earlier declarations, and the mobile Playlists heading has an obsolete `.eyebrow` selector; the independent verifier found no blocking visual issue. Revisit if further mobile polish is requested.
+- UI-5 captures: `/tmp/cross-music-editor-ui5/{before,final}/{1440,390}-{library,dj-preparation,restoration,warp,sample-repair,analysis}.png`.
+- UI-5 RDD: globally off. Risk assessment was high/unassessable because existing `.atl/` is untracked; no native review was started. Changes remain uncommitted and unpushed under the user's handoff-only constraint.
+
 ## Next step
-Collect the user's visual feedback before deciding on native integration. The mockup does not play or process audio.
+Parent reviews the Source Check visual slice; collect design feedback before continuing the remaining UI-6 criteria in another bounded slice. Do not transfer to the native app without separate authorization. The mockup does not play or process audio.
+
+## UI-6.SC-FTF completion evidence (2026-11-23)
+- All eight delegated subtasks completed sequentially with strict TDD evidence; the final suite is 46/46 passing and `git diff --check` passes.
+- Delegated Chromium verification confirmed folder navigation, scoped search/table selection, quality states, selected-file preview, visual-only transport, React synchronization, semantic names/pressed states, zero console errors/warnings, zero audio/video elements, and localhost-only requests.
+- Two visual corrections were delegated after verification found desktop collisions. Final Chromium checks at 1280x720 and 1440x1000 show separated quality/evidence text and no spectrogram overlap; remaining frequency legend content is below the 1440x1000 viewport and the page remains scrollable.
+- Manual screen-reader and cross-browser audits were not performed. No commit or push was made.
+
+### UI-6.SC-SPEK-CANVAS simplification (2026-11-23)
+- Scope: bounded CSS presentation plus one regression test; preserved the Antigravity/VS Code shell, library table, Inspector, and synthetic/offline behavior. No React runtime logic or source audio was changed.
+- Baseline: `node --test prototypes/ui-shell/*.test.mjs` — 48 passed, 0 failed.
+- RED: focused Spek canvas contract test — 0 passed, 1 failed; missing right-side dB scale assertion.
+- GREEN: focused contract test — 1 passed; full suite — 49 passed, 0 failed.
+- REFACTOR: placed bottom time labels explicitly in the second grid row; full suite — 49 passed, 0 failed; `git diff --check` passed.
+- Firefox visual check (existing local tab): compact selected path and one codec-facts line above a large black synthetic spectrogram; frequency labels on the left, dB labels on the right, time labels along the bottom, and blue/purple/green intensity colors. No extra analysis heading, quality badge, explanatory caption, or player controls in the canvas. Scrolling reveals the complete lower frequency/time edge. Shell, central file table, and Inspector remain present.
+- Remaining gap: visual check was desktop-only; no responsive, accessibility-tree, screen-reader, or cross-browser audit was performed. No commit or push.
+
+
+### UI-6.SC-SHELL-FIDELITY verification (2026-11-23)
+- Baseline: `node --test prototypes/ui-shell/*.test.mjs` — 47 passed, 0 failed.
+- Focused RED: `node --test --test-name-pattern='blue-accented VS Code workspace' prototypes/ui-shell/ui-shell.test.mjs` — 0 passed, 1 failed; the regression exposed an Explorer landmark named `Library folders` instead of `Explorer`.
+- GREEN: full suite — 48 passed, 0 failed after the Explorer accessible name and shell styling/layout correction.
+- REFACTOR: full suite — 48 passed, 0 failed; `git diff --check` passed.
+- Visual browser: Firefox 149.0.2 headless (installed at `/Applications/Firefox.app/Contents/MacOS/firefox`), not the existing Chrome session. Screenshots: `/tmp/cross-music-shell-final-1440.png` (1440×1000), `/tmp/cross-music-shell-final-1280.png` (1280×720). At 1440×1000, the window/title strip, centered command bar, activity rail, Explorer, tabs/breadcrumb, editor canvas, Inspector, bottom panel, and blue status bar are distinct; the source analysis and silent visual transport remain in the canvas. At 1280×720, panel widths yield more room to the editor and Open Editors no longer crowds its secondary label; content and Inspector scroll within their regions while the bottom IDE panel remains visible. The selected file's lower codec facts are below the fold at 720 px and require scrolling. Firefox printed non-fatal headless telemetry/shutdown warnings; screenshots were produced at both requested sizes.
+- Browser limitation: screenshot-only visual inspection; no Firefox keyboard/interaction, accessibility tree, screen-reader, or network audit was performed.
+
+### UI-6.SC-SPEK-VISUAL-CORRECTION (2026-11-23)
+- Scope: reconstructed the Spek visual surface within the existing Source Check editor shell; only `prototypes/ui-shell/app.js`, `prototypes/ui-shell/studio.css`, `prototypes/ui-shell/ui-shell.test.mjs`, and this task record were changed. No native assets, user audio, APIs, playback, network calls, or external assets were added.
+- Baseline: `node --test prototypes/ui-shell/*.test.mjs` — 49 passed, 0 failed.
+- Focused RED: `node --test --test-name-pattern='Spek reconstruction uses a native-style toolbar' prototypes/ui-shell/ui-shell.test.mjs` — 0 passed, 1 failed; missing native-style Spek toolbar.
+- GREEN: focused regression — 1 passed, 0 failed. The mock now has a light gray toolbar with Open/Save/Help and centered Spek title; selected path and compact codec facts on black; a full-width black analysis field with left frequency labels, right dB scale and bottom time labels. CSS softens the dense synthetic cells into continuous blue/purple/cyan/green/yellow intensity bands; source artwork/preview cards and in-canvas transport/explanatory ornament are suppressed while the outer IDE shell and Inspector remain.
+- REFACTOR/verification: Firefox 149 responsive viewport at 1440×1000 visually confirmed the toolbar, filename/codec lines, dominant continuous spectrogram, and frequency/dB/time scales. Screenshot: `/tmp/cross-music-editor-spek-final-1440x1000.png` (verified 1440×1000 pixels). Final full suite: `node --test prototypes/ui-shell/*.test.mjs` — 50 passed, 0 failed; `git diff --check` passed.
+- Remaining gaps: spectrogram is a synthetic CSS-smoothed illustration, not audio-derived; the small Open/Save/Help buttons are visual-only; no responsive, screen-reader, or cross-browser audit was performed. No commit or push.
+
+### UI-6.SC-FTF-MODE (authorized next slice)
+- Objective: add a right-aligned Spek / Fakin' The Funk mode switch in the Source Check toolbar and implement a central Fakin' The Funk-inspired library view.
+- Scope: `prototypes/ui-shell/app.js`, `prototypes/ui-shell/studio.css`, `prototypes/ui-shell/ui-shell.test.mjs`; synthetic/local data only.
+- Explicit exclusions: no right artwork/cover aside, no bottom player, no audio playback or processing, no user-file paths.
+- Evidence: native Fakin' The Funk visual inspection shows folder tree, search, quality/status toolbar, metadata table, and metadata fields; REA `open_binary` succeeded but `observe_native_ui` is unavailable for `native-macos`.
+- Route: delegated direct writer with strict TDD because implementation spans multiple non-trivial files.
+- Checklist:
+  - [x] Add accessible right-side mode switch and stateful Spek/Fakin' The Funk toggle.
+  - [x] Add central Fakin' The Funk-inspired folder/search/quality/metadata surface without cover/player.
+  - [x] Add focused RED → GREEN → REFACTOR tests and run focused verification.
+  - [x] Record final verification and next step.
+
+#### UI-6.SC-FTF-MODE verification
+- Existing worktree implementation verified by a fresh read-only delegated verifier: the mode switch is right-aligned, exposes `aria-pressed`, and toggles a central Fakin' The Funk surface with folders, search, quality filtering, and the requested metadata columns.
+- Focused test command: `node --test --test-name-pattern='Fakin|fakin|Source Check mode|Spek.*Fakin|Fakin.*The.*Funk' prototypes/ui-shell/ui-shell.test.mjs` — 3 passed, 0 failed, exit 0.
+- `git diff --check` — exit 0.
+- The right cover/artwork aside and bottom player are excluded from the Fakin view; no user audio was used and no browser visual verification was performed in this bounded check.
