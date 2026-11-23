@@ -240,3 +240,21 @@ Parent reviews the Source Check visual slice; collect design feedback before con
   - [x] Implement the synthetic SwiftUI Source Check view with accessible Spanish Spek/Fakin controls and a central-only Fakin library (folder tree, search, status filter, and 14 bounded independently resizable columns); no artwork aside, player, audio, or network.
   - [x] Expose Source Check from `AnalysisWorkbench` and register app/test sources through CMake only; do not edit generated `project.pbxproj`.
   - [x] Record GREEN/REFACTOR, requested CMake/build/CTest/diff-check results, and the local commit identity.
+
+### NATIVE-SOURCE-CHECK-SIDEBAR (authorized native polish)
+- Objective: make the native Fakin' The Funk folder/library sidebar reliably visible and test its selection behavior.
+- Scope: `App/SourceCheckView.swift`, `Tests/SourceCheck/source_check_test.swift`, and this task record; inspect `App/AudioForgeApp.swift` and `CMakeLists.txt` only to verify wiring. Do not modify generated project files or browser prototypes.
+- Constraints: synthetic/local demo folders only, Spanish labels, clear persistent selection, sidebar to the left of the central Fakin table, preserve top Spek/Fakin switch, search/filter, 14 resizable columns and local horizontal scroll; no artwork aside, bottom player, real media, or page-wide overflow.
+- Route: direct native Swift implementation with strict TDD; user explicitly directed repository access through `exec_command` and prohibited a mapper.
+- Checks: `cmake -S . -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES=arm64`; build `AudioForge` and `AudioForgeSourceCheckTests`; run `ctest --test-dir build -C Debug -R '^AudioForgeSourceCheckTests$' --output-on-failure`; `git diff --check`.
+- Checklist:
+  - [x] Add focused folder-navigation/sidebar contract tests and observe RED before implementation.
+  - [x] Implement explicit folder navigation state, Spanish demo-folder labels, accessible selected state, and stable left-side layout.
+  - [x] Verify GREEN and REFACTOR with requested CMake configure/build/CTest; preserve unrelated work.
+  - [x] Record exact outcomes and a local Conventional Commit; do not push.
+- TDD: RED exited 65 as expected because `SourceCheckFolder` and `SourceCheckFolderNavigation` were not yet defined in the native view. GREEN and REFACTOR both compiled `AudioForge` and `AudioForgeSourceCheckTests` successfully; focused CTest passed 1/1.
+- Visual verification: relaunched the freshly built app, opened Source Check → Fakin' The Funk, confirmed the left sidebar is visibly separated from the central table and has a clear selected marker. Selecting House changed the listing from five demo tracks to two House tracks and updated AX selection state. No artwork aside or bottom player is present; horizontal scrolling stays in the table region.
+- CMake configure/generate: `cmake -S . -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES=arm64` — exit 0.
+- Build: `cmake --build build --config Debug --target AudioForge AudioForgeSourceCheckTests` — exit 0, `BUILD SUCCEEDED`.
+- CTest: `ctest --test-dir build -C Debug -R '^AudioForgeSourceCheckTests$' --output-on-failure` — exit 0, 1/1 passed.
+- `git diff --check` — exit 0. `CMakeLists.txt` required no changes; generated project files were not edited.

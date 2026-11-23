@@ -192,6 +192,61 @@ struct SourceCheckColumnWidths {
     }
 }
 
+enum SourceCheckFolder: String, CaseIterable, Identifiable {
+    case allMusic
+    case music
+    case house
+    case techno
+    case downloads
+
+    var id: Self { self }
+
+    var label: String {
+        switch self {
+        case .allMusic: "Toda la música"
+        case .music: "Música"
+        case .house: "House"
+        case .techno: "Techno"
+        case .downloads: "Descargas"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .allMusic: "music.note.list"
+        case .music: "folder.fill"
+        case .house, .techno, .downloads: "folder"
+        }
+    }
+
+    func contains(trackFolder: String) -> Bool {
+        switch self {
+        case .allMusic:
+            true
+        case .music:
+            trackFolder == "Música" || trackFolder.hasPrefix("Música/")
+        case .house:
+            trackFolder == "Música/House"
+        case .techno:
+            trackFolder == "Música/Techno"
+        case .downloads:
+            trackFolder == "Descargas"
+        }
+    }
+}
+
+struct SourceCheckFolderNavigation {
+    private(set) var selectedFolder: SourceCheckFolder = .allMusic
+
+    mutating func select(_ folder: SourceCheckFolder) {
+        selectedFolder = folder
+    }
+
+    func includes(trackFolder: String) -> Bool {
+        selectedFolder.contains(trackFolder: trackFolder)
+    }
+}
+
 private enum DemoQuality: String, CaseIterable {
     case healthy = "Correcto"
     case review = "Revisar"
@@ -258,7 +313,7 @@ private struct DemoTrack: Identifiable {
 struct SourceCheckFakinView: View {
     @State private var searchText = ""
     @State private var qualityFilter = DemoQualityFilter.all
-    @State private var selectedFolder = "Toda la música"
+    @State private var folderNavigation = SourceCheckFolderNavigation()
     @State private var columnWidths = SourceCheckColumnWidths()
     @State private var resizingColumn: SourceCheckColumn?
     @State private var resizeOriginWidth = 0.0
@@ -271,13 +326,10 @@ struct SourceCheckFakinView: View {
         DemoTrack(id: "Paper Moons.m4a", artist: "Cleo North", album: "Paper Moons", duration: "03:58", bitrate: "256 kb/s", codec: "AAC", sampleRate: "44.1 kHz", bitDepth: "—", channels: "Estéreo", size: "7.4 MB", modified: "2026-09-14", folder: "Descargas", quality: .review, note: "Origen desconocido")
     ]
 
-    private let folders = ["Toda la música", "Música", "Música/House", "Música/Techno", "Descargas"]
-
     private var visibleTracks: [DemoTrack] {
         tracks.filter { track in
-            let matchesFolder = selectedFolder == "Toda la música" || track.folder == selectedFolder || (selectedFolder == "Música" && track.folder.hasPrefix("Música/"))
             let matchesSearch = searchText.isEmpty || "\(track.id) \(track.artist) \(track.album)".localizedCaseInsensitiveContains(searchText)
-            return matchesFolder && matchesSearch && qualityFilter.includes(track.quality)
+            return folderNavigation.includes(trackFolder: track.folder) && matchesSearch && qualityFilter.includes(track.quality)
         }
     }
 
@@ -298,9 +350,13 @@ struct SourceCheckFakinView: View {
             .background(Color.cyan.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
 
             HStack(spacing: 0) {
-                folderTree
-                    .frame(width: 188)
-                Divider().overlay(Color.white.opacity(0.08))
+                folderSidebar
+                    .frame(width: 216)
+                    .frame(maxHeight: .infinity, alignment: .topLeading)
+                    .background(Color.black.opacity(0.26))
+                Rectangle()
+                    .fill(Color.white.opacity(0.12))
+                    .frame(width: 1)
                 libraryTable
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -327,32 +383,52 @@ struct SourceCheckFakinView: View {
         }
     }
 
-    private var folderTree: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("CARPETAS")
-                .font(.system(size: 10, weight: .bold, design: .rounded))
-                .tracking(1.1)
-                .foregroundStyle(.white.opacity(0.45))
-                .padding(.bottom, 4)
-            ForEach(folders, id: \.self) { folder in
+    private var folderSidebar: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Biblioteca", systemImage: "books.vertical")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.9))
+                .padding(.bottom, 2)
+            Text("EJEMPLOS LOCALES")
+                .font(.system(size: 9, weight: .bold, design: .rounded))
+                .tracking(1.05)
+                .foregroundStyle(.white.opacity(0.48))
+            ForEach(SourceCheckFolder.allCases) { folder in
                 Button {
-                    selectedFolder = folder
+                    folderNavigation.select(folder)
                 } label: {
-                    Label(folder, systemImage: folder == "Toda la música" ? "music.note.list" : "folder")
-                        .font(.system(size: 11, weight: selectedFolder == folder ? .semibold : .regular))
-                        .lineLimit(1)
+                    HStack(spacing: 8) {
+                        Image(systemName: folder.symbol)
+                            .frame(width: 14)
+                            .accessibilityHidden(true)
+                        Text(folder.label)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        if folderNavigation.selectedFolder == folder {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9, weight: .bold))
+                                .accessibilityHidden(true)
+                        }
+                    }
+                        .font(.system(size: 11, weight: folderNavigation.selectedFolder == folder ? .semibold : .regular))
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                        .background(selectedFolder == folder ? Color.cyan.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 5))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                        .background(folderNavigation.selectedFolder == folder ? Color.cyan.opacity(0.19) : .clear, in: RoundedRectangle(cornerRadius: 5))
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(selectedFolder == folder ? Color.cyan : Color.white.opacity(0.72))
-                .accessibilityAddTraits(selectedFolder == folder ? .isSelected : [])
+                .foregroundStyle(folderNavigation.selectedFolder == folder ? Color.cyan : Color.white.opacity(0.74))
+                .accessibilityLabel("\(folder.label), carpeta de ejemplo local")
+                .accessibilityValue(folderNavigation.selectedFolder == folder ? "Seleccionada" : "No seleccionada")
+                .accessibilityAddTraits(folderNavigation.selectedFolder == folder ? .isSelected : [])
+                .accessibilityIdentifier("source-check-folder-\(folder.rawValue)")
             }
             Spacer()
         }
-        .padding(12)
+        .padding(.horizontal, 12)
+        .padding(.top, 14)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var libraryTable: some View {
