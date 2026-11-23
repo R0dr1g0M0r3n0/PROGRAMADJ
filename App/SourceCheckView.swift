@@ -58,10 +58,12 @@ protocol SourceCheckAgentControlTransport {
     func send(request: Data, timeoutSeconds: Int) throws -> Data
 }
 
+@MainActor
 protocol SourceCheckFolderAuthorizing {
     func authorizeFolder() throws -> [SourceCheckAuthorizedMediaSummary]
 }
 
+@MainActor
 struct SourceCheckAgentControlClient: SourceCheckFolderAuthorizing {
     private let transport: SourceCheckAgentControlTransport
 
@@ -439,6 +441,13 @@ struct SourceCheckFakinView: View {
     @State private var columnWidths = SourceCheckColumnWidths()
     @State private var resizingColumn: SourceCheckColumn?
     @State private var resizeOriginWidth = 0.0
+    @State private var authorizationMessage: String?
+
+    private let folderAuthorizer: any SourceCheckFolderAuthorizing
+
+    init(folderAuthorizer: (any SourceCheckFolderAuthorizing)? = nil) {
+        self.folderAuthorizer = folderAuthorizer ?? SourceCheckMediaFolderAuthorizationService()
+    }
 
     private let tracks = [
         DemoTrack(id: "After the Signal.wav", artist: "Mira Sol", album: "Night Lines", duration: "04:04", bitrate: "1,411 kb/s", codec: "PCM", sampleRate: "44.1 kHz", bitDepth: "16 bit", channels: "Estéreo", size: "41.2 MB", modified: "2026-10-18", folder: "Música/House", quality: .review, note: "Ejemplo sintético"),
@@ -497,8 +506,33 @@ struct SourceCheckFakinView: View {
                 Text("Explorador de biblioteca")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.54))
+                if let authorizationMessage {
+                    Text(authorizationMessage)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.cyan.opacity(0.9))
+                        .accessibilityAddTraits(.updatesFrequently)
+                }
             }
             Spacer()
+            Button("Autorizar carpeta") {
+                do {
+                    let media = try folderAuthorizer.authorizeFolder()
+                    authorizationMessage = media.isEmpty
+                        ? "No se encontraron archivos de audio compatibles."
+                        : "Carpeta autorizada: \(media.count) archivo(s)."
+                } catch let error as SourceCheckMediaAuthorizationError {
+                    authorizationMessage = switch error {
+                    case .cancelled: "Autorización cancelada."
+                    case .invalidFolder: "La selección no es una carpeta válida."
+                    case .unauthorized: "No se pudo obtener acceso a la carpeta."
+                    case .unavailable: "La autorización no está disponible."
+                    }
+                } catch {
+                    authorizationMessage = "La autorización no está disponible."
+                }
+            }
+            .buttonStyle(.bordered)
+            .accessibilityLabel("Autorizar carpeta de audio")
             Text("\(visibleTracks.count) pistas de ejemplo")
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.58))

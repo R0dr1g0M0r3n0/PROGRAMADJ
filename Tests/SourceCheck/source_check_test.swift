@@ -2,6 +2,7 @@ import Foundation
 
 @main
 enum SourceCheckTests {
+    @MainActor
     static func main() {
         testWorkbenchCanOpenAndReturnFromSourceCheck()
         testModesExposeSpekAndFakinTheFunk()
@@ -16,6 +17,8 @@ enum SourceCheckTests {
         testAgentControlFolderAuthorizationPreservesRemoteAndProtocolErrors()
         testAgentControlClientUsesTheExistingAuthorizationPathAndTimeout()
         testFolderAuthorizationUsesAnInProcessProtocolWithoutPlaybackDependencies()
+        testMediaOnlyAuthorizerUsesInProcessAuthorizationAndPersistsAPICompatibleRecords()
+        testMediaOnlyAuthorizerPreservesTypedUnavailableAndAuthorizationFailures()
         testSourceCheckBridgeStateKeepsSyntheticFolderSelectionSeparateFromAuthorization()
         print("SourceCheckTests passed")
     }
@@ -113,6 +116,7 @@ enum SourceCheckTests {
         expectFailure(.unsupportedVersion, from: unsupportedVersion)
     }
 
+    @MainActor
     private static func testAgentControlClientUsesTheExistingAuthorizationPathAndTimeout() {
         let response = #"{"version":1,"status":"completed","media":[]}"#.data(using: .utf8)!
         let transport = RecordingSourceCheckTransport(response: response)
@@ -134,6 +138,7 @@ enum SourceCheckTests {
         }
     }
 
+    @MainActor
     private static func testFolderAuthorizationUsesAnInProcessProtocolWithoutPlaybackDependencies() {
         let response = #"{"version":1,"status":"completed","media":[{"id":"media-2","name":"Local Track"}]}"#.data(using: .utf8)!
         let transport = RecordingSourceCheckTransport(response: response)
@@ -142,6 +147,56 @@ enum SourceCheckTests {
         let media = try! authorizer.authorizeFolder()
 
         expect(media == [SourceCheckAuthorizedMediaSummary(id: "media-2", name: "Local Track")], "the in-process folder authorization protocol must return authorized media without requiring playback or window-control dependencies")
+    }
+
+    @MainActor
+    private static func testMediaOnlyAuthorizerUsesInProcessAuthorizationAndPersistsAPICompatibleRecords() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try! Data().write(to: folder.appendingPathComponent("Demo Track.wav"))
+        try! Data().write(to: folder.appendingPathComponent("notes.txt"))
+
+        let suiteName = "SourceCheckTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let bookmarkAccess = RecordingSourceCheckBookmarkAccess()
+        let authorizer: any SourceCheckFolderAuthorizing = SourceCheckMediaFolderAuthorizationService(
+            folderPicker: FixedSourceCheckFolderPicker(url: folder),
+            bookmarkAccess: bookmarkAccess,
+            defaults: defaults
+        )
+
+        let media = try! authorizer.authorizeFolder()
+
+        expect(media.count == 1 && media[0].name == "Demo Track", "the in-process authorizer must return actual supported media from the chosen folder")
+        expect(bookmarkAccess.acquiredURLs == [folder] && bookmarkAccess.releasedURLs == [folder], "folder access must be scoped and released around authorization")
+        let stored = try! PropertyListSerialization.propertyList(from: defaults.data(forKey: SourceCheckMediaFolderAuthorizationService.storageKey)!, options: [], format: nil) as! [[String: Any]]
+        expect(stored.count == 1, "only supported media files must be persisted in the Agent Control authorization store")
+        expect(Set(stored[0].keys) == ["id", "folderBookmark", "relativePath", "name"], "persisted records must match the existing Agent Control media bookmark schema")
+        expect(stored[0]["relativePath"] as? String == "Demo Track.wav", "the API-compatible record must store a folder-relative filename, not an absolute path")
+        expect(stored[0]["folderBookmark"] as? Data == bookmarkAccess.bookmark, "the authorization record must retain the security-scoped folder bookmark")
+    }
+
+    @MainActor
+    private static func testMediaOnlyAuthorizerPreservesTypedUnavailableAndAuthorizationFailures() {
+        let cancelled = SourceCheckMediaFolderAuthorizationService(
+            folderPicker: FixedSourceCheckFolderPicker(url: nil),
+            bookmarkAccess: RecordingSourceCheckBookmarkAccess()
+        )
+        expectMediaAuthorizationFailure(.cancelled) { try cancelled.authorizeFolder() }
+
+        let denied = SourceCheckMediaFolderAuthorizationService(
+            folderPicker: FixedSourceCheckFolderPicker(url: FileManager.default.temporaryDirectory),
+            bookmarkAccess: RecordingSourceCheckBookmarkAccess(beginAccessError: .unauthorized)
+        )
+        expectMediaAuthorizationFailure(.unauthorized) { try denied.authorizeFolder() }
+
+        let unavailable = SourceCheckMediaFolderAuthorizationService(
+            folderPicker: FixedSourceCheckFolderPicker(url: FileManager.default.temporaryDirectory),
+            bookmarkAccess: RecordingSourceCheckBookmarkAccess(bookmarkError: .unavailable)
+        )
+        expectMediaAuthorizationFailure(.unavailable) { try unavailable.authorizeFolder() }
     }
 
     private static func testSourceCheckBridgeStateKeepsSyntheticFolderSelectionSeparateFromAuthorization() {
@@ -194,6 +249,55 @@ enum SourceCheckTests {
             self.timeoutSeconds = timeoutSeconds
             if let error { throw error }
             return response!
+        }
+    }
+
+    @MainActor
+    private final class FixedSourceCheckFolderPicker: SourceCheckMediaFolderPicking {
+        private let url: URL?
+        init(url: URL?) { self.url = url }
+        func chooseFolder() -> URL? { url }
+    }
+
+    @MainActor
+    private final class RecordingSourceCheckBookmarkAccess: SourceCheckMediaBookmarkAccessing {
+        let bookmark = Data("fixture-bookmark".utf8)
+        let beginAccessError: SourceCheckMediaAuthorizationError?
+        let bookmarkError: SourceCheckMediaAuthorizationError?
+        private(set) var acquiredURLs: [URL] = []
+        private(set) var releasedURLs: [URL] = []
+
+        init(
+            beginAccessError: SourceCheckMediaAuthorizationError? = nil,
+            bookmarkError: SourceCheckMediaAuthorizationError? = nil
+        ) {
+            self.beginAccessError = beginAccessError
+            self.bookmarkError = bookmarkError
+        }
+
+        func beginAccess(to url: URL) throws {
+            if let beginAccessError { throw beginAccessError }
+            acquiredURLs.append(url)
+        }
+        func endAccess(to url: URL) { releasedURLs.append(url) }
+        func createBookmark(for url: URL) throws -> Data {
+            if let bookmarkError { throw bookmarkError }
+            return bookmark
+        }
+    }
+
+    @MainActor
+    private static func expectMediaAuthorizationFailure(
+        _ expected: SourceCheckMediaAuthorizationError,
+        operation: () throws -> Any
+    ) {
+        do {
+            _ = try operation()
+            fatalError("expected media folder authorization to fail with \(expected)")
+        } catch let error as SourceCheckMediaAuthorizationError {
+            expect(error == expected, "media authorization failures must preserve their typed in-process response")
+        } catch {
+            fatalError("expected a typed media authorization failure, got \(error)")
         }
     }
 
