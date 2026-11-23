@@ -207,6 +207,11 @@ enum SourceCheckTests {
         expect(state.contractVersion == 1, "the shared Source Check bridge state must have an explicit schema version")
         expect(state.selectedSyntheticFolder == .house, "API authorization must not replace the currently selected synthetic folder")
         expect(state.authorizedMedia.count == 1, "the bridge state must retain authorization summaries independently")
+        expect(
+            state.visibleAuthorizedMedia(matching: "track") == [SourceCheckAuthorizedMediaSummary(id: "media-1", name: "Track")],
+            "authorized media summaries must propagate to the library search results"
+        )
+        expect(state.visibleAuthorizedMedia(matching: "missing").isEmpty, "authorized media must respect the library search without affecting demo rows")
         expect(state.dataSource == .synthetic, "quality rows must remain marked synthetic until real analysis is implemented")
 
         let encoded = try! JSONEncoder().encode(state)

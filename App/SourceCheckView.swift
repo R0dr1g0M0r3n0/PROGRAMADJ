@@ -48,6 +48,11 @@ struct SourceCheckBridgeState: Codable, Equatable {
     mutating func recordAuthorizedMedia(_ media: [SourceCheckAuthorizedMediaSummary]) {
         authorizedMedia = media
     }
+
+    func visibleAuthorizedMedia(matching searchText: String) -> [SourceCheckAuthorizedMediaSummary] {
+        guard !searchText.isEmpty else { return authorizedMedia }
+        return authorizedMedia.filter { $0.name.localizedCaseInsensitiveContains(searchText) }
+    }
 }
 
 enum SourceCheckBridgeContractError: Swift.Error, Equatable {
@@ -442,6 +447,7 @@ struct SourceCheckFakinView: View {
     @State private var resizingColumn: SourceCheckColumn?
     @State private var resizeOriginWidth = 0.0
     @State private var authorizationMessage: String?
+    @State private var bridgeState = SourceCheckBridgeState()
 
     private let folderAuthorizer: any SourceCheckFolderAuthorizing
 
@@ -517,6 +523,7 @@ struct SourceCheckFakinView: View {
             Button("Autorizar carpeta") {
                 do {
                     let media = try folderAuthorizer.authorizeFolder()
+                    bridgeState.recordAuthorizedMedia(media)
                     authorizationMessage = media.isEmpty
                         ? "No se encontraron archivos de audio compatibles."
                         : "Carpeta autorizada: \(media.count) archivo(s)."
@@ -608,10 +615,13 @@ struct SourceCheckFakinView: View {
                 ScrollView(.horizontal) {
                     VStack(spacing: 0) {
                         columnHeaders
+                        ForEach(bridgeState.visibleAuthorizedMedia(matching: searchText), id: \.id) { media in
+                            authorizedMediaRow(media)
+                        }
                         ForEach(visibleTracks) { track in
                             trackRow(track)
                         }
-                        if visibleTracks.isEmpty {
+                        if visibleTracks.isEmpty && bridgeState.visibleAuthorizedMedia(matching: searchText).isEmpty {
                             Text("No hay pistas que coincidan con la búsqueda.")
                                 .font(.system(size: 12))
                                 .foregroundStyle(.white.opacity(0.55))
@@ -623,6 +633,39 @@ struct SourceCheckFakinView: View {
             }
             .scrollIndicators(.visible)
         }
+    }
+
+    private func authorizedMediaRow(_ media: SourceCheckAuthorizedMediaSummary) -> some View {
+        HStack(spacing: 0) {
+            ForEach(SourceCheckColumn.allCases) { column in
+                Group {
+                    if column == .name {
+                        Text(media.name)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.9))
+                            .lineLimit(1)
+                            .help(media.name)
+                    } else if column == .status {
+                        Text("Autorizado · sin analizar")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.cyan.opacity(0.9))
+                            .lineLimit(1)
+                    } else {
+                        Text("—")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.38))
+                    }
+                }
+                .padding(.horizontal, 9)
+                .frame(width: columnWidths.width(for: column), height: 36, alignment: .leading)
+                .overlay(alignment: .trailing) { Rectangle().fill(Color.white.opacity(0.045)).frame(width: 1) }
+            }
+        }
+        .frame(width: totalTableWidth, alignment: .leading)
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.055)).frame(height: 1) }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(media.name), autorizado, sin analizar")
+        .accessibilityIdentifier("source-check-authorized-media-\(media.id)")
     }
 
     private var columnHeaders: some View {
