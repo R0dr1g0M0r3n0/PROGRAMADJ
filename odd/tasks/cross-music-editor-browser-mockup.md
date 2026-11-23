@@ -206,3 +206,17 @@ Parent reviews the Source Check visual slice; collect design feedback before con
 - Focused test command: `node --test --test-name-pattern='Fakin|fakin|Source Check mode|Spek.*Fakin|Fakin.*The.*Funk' prototypes/ui-shell/ui-shell.test.mjs` — 3 passed, 0 failed, exit 0.
 - `git diff --check` — exit 0.
 - The right cover/artwork aside and bottom player are excluded from the Fakin view; no user audio was used and no browser visual verification was performed in this bounded check.
+
+### UI-6.SC-FTF-COLUMNS (authorized next slice)
+- Objective: adapt Fakin' The Funk metadata column widths and make each column user-resizable instead of fixed.
+- Constraints: preserve synthetic/local-only data, Spanish UI, no cover/player, no audio processing, and no page-wide overflow; resizing may use the table's own horizontal region.
+- Route: delegated direct writer with strict TDD because behavior spans rendering, interaction state, CSS, and tests.
+- Checklist:
+  - [x] Adapt sensible initial widths for all 14 metadata columns; artist, title, filename, path, and comments begin wider than compact technical/status columns.
+  - [x] Add individually focusable, keyboard- and pointer-resizable column separators with in-session CSS-variable width state; keep horizontal scrolling inside the table region.
+  - [x] Preserve the Spek/Fakin switch, central-only Fakin view, Spanish metadata, synthetic/local-only data, and existing search/selection behavior.
+  - [x] Add focused regression coverage for width balance, resize affordances, isolated width changes, and contained scrolling.
+- TDD evidence (exact command: `node --test --test-name-pattern='Fakin|fakin|column|Column|resize|Resize|Source Check' prototypes/ui-shell/ui-shell.test.mjs`): RED exited 1 (17 passed, 7 failed of 24); the three new column tests failed as expected, alongside four pre-existing Source Check failures. GREEN exited 1 (22 passed, 3 failed of 25); all column-slice tests passed, while the pre-existing Source Check desktop preview, React component, and preview transport assertions remained failing. REFACTOR exited 1 (22 passed, 3 failed of 25) with the same three unrelated Source Check failures; all Fakin slice tests remained passing.
+- Slice-only regression selector: `node --test --test-name-pattern='Fakin|fakin|column|Column|resize|Resize' prototypes/ui-shell/ui-shell.test.mjs` exited 0 (9 passed, 0 failed).
+- `git diff --check` exited 0; the requested command's unrelated failures were left untouched.
+- Changed paths: `prototypes/ui-shell/app.js`, `prototypes/ui-shell/studio.css`, `prototypes/ui-shell/ui-shell.test.mjs`, and this task record. No other paths were staged or changed for this slice.

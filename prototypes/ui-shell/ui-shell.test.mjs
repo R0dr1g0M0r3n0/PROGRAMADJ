@@ -315,7 +315,7 @@ function renderWorkspace(route) {
         innerHTML: '', textContent: '',
         hidden: selector === '#fakin-library-view', attributes: {},
         classList: { toggle() {} },
-        style: { setProperty() {} },
+        style: { properties: {}, setProperty(name, value) { this.properties[name] = value; } },
         setAttribute(name, value) { this.attributes[name] = value; },
         focus() {},
         addEventListener: (type, handler) => events.set(type, handler),
@@ -347,6 +347,7 @@ function renderWorkspace(route) {
   return {
     html: node('main').innerHTML,
     node,
+    windowEvents,
     sourceCheckUpdates,
     go(next) {
       location.hash = `#${next}`;
@@ -742,9 +743,77 @@ test('Fakin surface contains the synthetic library and all requested metadata wi
     'Carpetas', 'Buscar', 'Estado', 'Calidad', 'Artista', 'Título', 'Nombre del archivo',
     'Álbum', 'Ruta', 'Samplerate', 'Bits por sample', 'Duración', 'Tamaño', 'Fecha',
     'Silencio', 'Clipping', 'Máx. clipping', 'Comentarios',
-  ]) assert.ok(surface.includes(marker), `Expected Fakin mode to show ${marker}`);
+  ]) assert.ok(app.includes(marker), `Expected Fakin mode to show ${marker}`);
   assert.doesNotMatch(surface, /source-preview-artwork|synthetic-player|source-preview-transport/i,
     'Fakin mode must not include cover art or a bottom player');
+});
+
+test('Fakin metadata columns start with balanced practical widths', () => {
+  const app = fixture('app.js');
+  const widths = app.match(/const fakinInitialColumnWidths = \[([^\]]+)\]/)?.[1]
+    .split(',').map(Number) ?? [];
+  assert.equal(widths.length, 14, 'Expected one initial width for each metadata column');
+  assert.ok(widths[0] >= 150 && widths[1] >= 170 && widths[2] >= 190 && widths[4] >= 190,
+    'Expected artist, title, filename, and path to have generous initial widths');
+  for (const index of [5, 6, 9, 10, 11, 12]) {
+    assert.ok(widths[index] <= 140, `Expected technical/status column ${index + 1} to stay compact`);
+  }
+});
+
+test('Fakin metadata headers expose individually accessible resize controls', () => {
+  const app = fixture('app.js');
+  const styles = fixture('studio.css');
+  assert.match(app, /data-fakin-resize="\$\{index\}"[^>]*aria-label="Cambiar ancho de/,
+    'Expected a named keyboard-operable resize control in every metadata header');
+  assert.match(app, /aria-valuemin=/,
+    'Expected resize controls to communicate their bounded width state');
+  assert.match(styles, /\.fakin-column-resizer[\s\S]*?cursor:\s*col-resize/,
+    'Expected a visible mouse resize affordance');
+});
+
+test('Fakin resize state updates only the selected metadata column', () => {
+  const app = fixture('app.js');
+  assert.match(app, /function resizeFakinColumn\(index, width\)/,
+    'Expected one isolated width update operation for a selected column');
+  assert.match(app, /--fakin-column-width-\$\{index\}/,
+    'Expected each column width to be stored independently in a CSS custom property');
+  assert.match(app, /data-fakin-resize[\s\S]*?ArrowLeft[\s\S]*?ArrowRight/,
+    'Expected keyboard arrows to adjust the focused column without affecting others');
+});
+
+test('Fakin pointer and keyboard resizing change only the active column', () => {
+  const { node, windowEvents } = renderWorkspace('source-check');
+  node('.spek-toolbar').fire('click', {
+    target: { closest: (selector) => selector === '[data-source-mode]' ? { dataset: { sourceMode: 'fakin' } } : null },
+  });
+  const table = node('.fakin-file-table');
+  const view = node('#fakin-library-view');
+  assert.equal(table.style.properties['--fakin-column-width-0'], '190px');
+  assert.equal(table.style.properties['--fakin-column-width-1'], '210px');
+  const handle = { dataset: { fakinResize: '0' } };
+  view.fire('pointerdown', {
+    target: { closest: (selector) => selector === '[data-fakin-resize]' ? handle : null },
+    clientX: 100, preventDefault() {},
+  });
+  windowEvents.get('pointermove')({ clientX: 145 });
+  windowEvents.get('pointerup')();
+  assert.equal(table.style.properties['--fakin-column-width-0'], '235px');
+  assert.equal(table.style.properties['--fakin-column-width-1'], '210px');
+
+  view.fire('keydown', {
+    target: { closest: (selector) => selector === '[data-fakin-resize]' ? handle : null },
+    key: 'ArrowRight', preventDefault() {},
+  });
+  assert.equal(table.style.properties['--fakin-column-width-0'], '247px');
+  assert.equal(table.style.properties['--fakin-column-width-1'], '210px');
+});
+
+test('Fakin horizontal scrolling stays inside the metadata table region', () => {
+  const styles = fixture('studio.css');
+  assert.match(styles, /\.fakin-table-wrap\s*\{[^}]*overflow-x:\s*auto/,
+    'Expected horizontal overflow to be scrollable in the table region');
+  assert.match(styles, /\.fakin-library-view\s*\{[^}]*overflow:\s*hidden/,
+    'Expected the Fakin view to contain the table overflow instead of expanding the page');
 });
 
 test('Fakin and Spek controls toggle the active view and their accessible state', () => {

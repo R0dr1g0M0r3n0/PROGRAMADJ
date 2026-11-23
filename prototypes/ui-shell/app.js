@@ -107,6 +107,14 @@
   let sourceViewMode = 'spek';
   let fakinQuery = '';
   let fakinCondition = 'all';
+  const fakinInitialColumnWidths = [190, 210, 250, 175, 250, 110, 110, 105, 100, 110, 95, 100, 110, 280];
+  const fakinColumnWidths = [...fakinInitialColumnWidths];
+  let fakinResizeDrag = null;
+  const fakinColumns = [
+    'Artista', 'Título', 'Nombre del archivo', 'Álbum', 'Ruta', 'Samplerate',
+    'Bits por sample', 'Duración', 'Tamaño', 'Fecha', 'Silencio', 'Clipping',
+    'Máx. clipping', 'Comentarios',
+  ];
   const playlists = [
     { id: 'all', name: 'Todas las pistas', items: tracks },
     { id: 'opening', name: 'Sesión de apertura', items: [tracks[0], tracks[1], tracks[3]] },
@@ -565,6 +573,10 @@
   function renderFakinFileTable() {
     const body = document.querySelector('#fakin-file-table-body');
     if (!body) return;
+    const table = document.querySelector('.fakin-file-table');
+    if (table) fakinColumnWidths.forEach((width, index) => {
+      table.style.setProperty(`--fakin-column-width-${index}`, `${width}px`);
+    });
     const files = sourceFilesForFolder(sourceFolderId)
       .filter((file) => sourceFileMatchesQuery(file, fakinQuery))
       .filter((file) => fakinCondition === 'all' || file.condition === fakinCondition);
@@ -574,6 +586,15 @@
     }).join('') || '<tr><td class="fakin-empty" colspan="14">No hay archivos sintéticos que coincidan con estos filtros.</td></tr>';
     document.querySelector('#fakin-folder-current').textContent =
       (sourceFolders.find((folder) => folder.id === sourceFolderId) ?? sourceFolders[0]).path;
+  }
+
+  function resizeFakinColumn(index, width) {
+    if (!Number.isInteger(index) || index < 0 || index >= fakinColumnWidths.length) return;
+    fakinColumnWidths[index] = Math.max(72, Math.min(520, width));
+    document.querySelector('.fakin-file-table')?.style
+      .setProperty(`--fakin-column-width-${index}`, `${fakinColumnWidths[index]}px`);
+    document.querySelector(`[data-fakin-resize="${index}"]`)
+      ?.setAttribute('aria-valuenow', String(fakinColumnWidths[index]));
   }
 
   function switchSourceMode(mode) {
@@ -714,12 +735,31 @@
       }
     };
     const handleFakinKeydown = (event) => {
+      const resizeHandle = event.target.closest('[data-fakin-resize]');
+      if (resizeHandle && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+        event.preventDefault();
+        const index = Number(resizeHandle.dataset.fakinResize);
+        resizeFakinColumn(index, fakinColumnWidths[index] + (event.key === 'ArrowRight' ? 12 : -12));
+        return;
+      }
       if (!['Enter', ' '].includes(event.key)) return;
       const row = event.target.closest('[data-fakin-file]');
       if (!row) return;
       event.preventDefault();
       handleFakinClick({ target: row });
     };
+    const handleFakinPointerDown = (event) => {
+      const handle = event.target.closest('[data-fakin-resize]');
+      if (!handle) return;
+      event.preventDefault();
+      const index = Number(handle.dataset.fakinResize);
+      fakinResizeDrag = { index, startX: event.clientX, startWidth: fakinColumnWidths[index] };
+    };
+    const handleFakinPointerMove = (event) => {
+      if (fakinResizeDrag) resizeFakinColumn(fakinResizeDrag.index,
+        fakinResizeDrag.startWidth + event.clientX - fakinResizeDrag.startX);
+    };
+    const handleFakinPointerUp = () => { fakinResizeDrag = null; };
     search.addEventListener('input', handleSearch);
     container.addEventListener('click', handleSelection);
     preview.addEventListener('click', handlePreviewClick);
@@ -728,6 +768,9 @@
     document.querySelector('#fakin-library-view').addEventListener('input', handleFakinInput);
     document.querySelector('#fakin-library-view').addEventListener('click', handleFakinClick);
     document.querySelector('#fakin-library-view').addEventListener('keydown', handleFakinKeydown);
+    document.querySelector('#fakin-library-view').addEventListener('pointerdown', handleFakinPointerDown);
+    window.addEventListener('pointermove', handleFakinPointerMove);
+    window.addEventListener('pointerup', handleFakinPointerUp);
     switchSourceMode(sourceViewMode);
     renderSourceFileTable();
     renderSourcePreview();
@@ -740,6 +783,9 @@
       document.querySelector('#fakin-library-view').removeEventListener('input', handleFakinInput);
       document.querySelector('#fakin-library-view').removeEventListener('click', handleFakinClick);
       document.querySelector('#fakin-library-view').removeEventListener('keydown', handleFakinKeydown);
+      document.querySelector('#fakin-library-view').removeEventListener('pointerdown', handleFakinPointerDown);
+      window.removeEventListener('pointermove', handleFakinPointerMove);
+      window.removeEventListener('pointerup', handleFakinPointerUp);
     };
   }
 
@@ -1289,7 +1335,7 @@
         <header class="fakin-library-header"><div><p class="fakin-eyebrow">FAKIN' THE FUNK · DEMOSTRACIÓN SINTÉTICA</p><h2>Biblioteca</h2></div><label for="fakin-file-search">Buscar</label><input id="fakin-file-search" type="search" autocomplete="off" placeholder="Artista, título o archivo"><label for="fakin-quality-filter">Estado · Calidad</label><select id="fakin-quality-filter"><option value="all">Todos los estados</option><option value="Healthy">Correcto</option><option value="Review">Revisar</option><option value="Poor">Deficiente</option></select></header>
         <div class="fakin-library-workspace">
           <nav class="fakin-folder-tree" aria-label="Carpetas de música"><h3>Carpetas</h3><p>Ruta actual: <strong id="fakin-folder-current">Música</strong></p>${sourceFolders.map((folder) => `<button type="button" data-fakin-folder="${folder.id}" aria-current="${folder.id === sourceFolderId ? 'location' : 'false'}">${folder.name}</button>`).join('')}</nav>
-          <div class="fakin-table-wrap"><table class="fakin-file-table"><thead><tr>${['Artista', 'Título', 'Nombre del archivo', 'Álbum', 'Ruta', 'Samplerate', 'Bits por sample', 'Duración', 'Tamaño', 'Fecha', 'Silencio', 'Clipping', 'Máx. clipping', 'Comentarios'].map((label) => `<th scope="col">${label}</th>`).join('')}</tr></thead><tbody id="fakin-file-table-body"></tbody></table></div>
+          <div class="fakin-table-wrap"><table class="fakin-file-table"><colgroup>${fakinColumns.map(() => '<col>').join('')}</colgroup><thead><tr>${fakinColumns.map((label, index) => `<th scope="col"><span>${label}</span><button type="button" role="separator" aria-orientation="vertical" class="fakin-column-resizer" data-fakin-resize="${index}" aria-label="Cambiar ancho de ${label}" aria-valuemin="72" aria-valuemax="520" aria-valuenow="${fakinColumnWidths[index]}" title="Cambiar ancho de ${label}"></button>`).join('')}</tr></thead><tbody id="fakin-file-table-body"></tbody></table></div>
         </div>
       </section>
       <div data-source-check-react-root></div>
