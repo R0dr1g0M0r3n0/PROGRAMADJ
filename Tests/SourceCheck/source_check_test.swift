@@ -15,6 +15,7 @@ enum SourceCheckTests {
         testAgentControlFolderAuthorizationDecodesOnlyAuthorizedMediaSummaries()
         testAgentControlFolderAuthorizationPreservesRemoteAndProtocolErrors()
         testAgentControlClientUsesTheExistingAuthorizationPathAndTimeout()
+        testFolderAuthorizationUsesAnInProcessProtocolWithoutPlaybackDependencies()
         testSourceCheckBridgeStateKeepsSyntheticFolderSelectionSeparateFromAuthorization()
         print("SourceCheckTests passed")
     }
@@ -131,6 +132,16 @@ enum SourceCheckTests {
         } catch {
             fatalError("expected the original transport timeout, got \(error)")
         }
+    }
+
+    private static func testFolderAuthorizationUsesAnInProcessProtocolWithoutPlaybackDependencies() {
+        let response = #"{"version":1,"status":"completed","media":[{"id":"media-2","name":"Local Track"}]}"#.data(using: .utf8)!
+        let transport = RecordingSourceCheckTransport(response: response)
+        let authorizer: any SourceCheckFolderAuthorizing = SourceCheckAgentControlClient(transport: transport)
+
+        let media = try! authorizer.authorizeFolder()
+
+        expect(media == [SourceCheckAuthorizedMediaSummary(id: "media-2", name: "Local Track")], "the in-process folder authorization protocol must return authorized media without requiring playback or window-control dependencies")
     }
 
     private static func testSourceCheckBridgeStateKeepsSyntheticFolderSelectionSeparateFromAuthorization() {

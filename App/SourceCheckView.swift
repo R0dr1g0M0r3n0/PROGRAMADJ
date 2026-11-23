@@ -58,7 +58,11 @@ protocol SourceCheckAgentControlTransport {
     func send(request: Data, timeoutSeconds: Int) throws -> Data
 }
 
-struct SourceCheckAgentControlClient {
+protocol SourceCheckFolderAuthorizing {
+    func authorizeFolder() throws -> [SourceCheckAuthorizedMediaSummary]
+}
+
+struct SourceCheckAgentControlClient: SourceCheckFolderAuthorizing {
     private let transport: SourceCheckAgentControlTransport
 
     init(transport: SourceCheckAgentControlTransport) {
