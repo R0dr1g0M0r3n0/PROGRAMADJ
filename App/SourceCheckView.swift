@@ -144,6 +144,37 @@ struct SourceCheckStateStore {
     }
 }
 
+/// App-lifecycle-owned observable reference shared by the UI and status boundary.
+final class SourceCheckStateOwner: ObservableObject {
+    @Published private(set) var stateStore = SourceCheckStateStore()
+
+    func selectMode(_ mode: SourceCheckMode) {
+        update { $0.selectMode(mode) }
+    }
+
+    func selectSyntheticFolder(_ folder: SourceCheckFolder) {
+        update { $0.selectSyntheticFolder(folder) }
+    }
+
+    func setSearchQuery(_ query: String) {
+        update { $0.setSearchQuery(query) }
+    }
+
+    func recordAuthorizedMedia(_ media: [SourceCheckAuthorizedMediaSummary]) {
+        update { $0.recordAuthorizedMedia(media) }
+    }
+
+    func replaceStateStore(_ state: SourceCheckStateStore) {
+        stateStore = state
+    }
+
+    private func update(_ mutation: (inout SourceCheckStateStore) -> Void) {
+        var updatedState = stateStore
+        mutation(&updatedState)
+        stateStore = updatedState
+    }
+}
+
 /// Decorates an already-produced Agent Control v1 status response.
 /// This adapter does not own or expose an app.get_status route.
 enum SourceCheckStatusResponseAdapter {
@@ -319,7 +350,20 @@ struct SourceCheckModeSelection {
 }
 
 struct SourceCheckView: View {
-    @State private var stateStore = SourceCheckStateStore()
+    @ObservedObject var stateOwner: SourceCheckStateOwner
+
+    init(stateOwner: SourceCheckStateOwner) {
+        self.stateOwner = stateOwner
+    }
+
+    private var stateStore: SourceCheckStateStore { stateOwner.stateStore }
+
+    private var stateStoreBinding: Binding<SourceCheckStateStore> {
+        Binding(
+            get: { stateOwner.stateStore },
+            set: { stateOwner.replaceStateStore($0) }
+        )
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -329,7 +373,7 @@ struct SourceCheckView: View {
                 Spacer(minLength: 8)
                 Picker("Modo de Source Check", selection: Binding(
                     get: { stateStore.mode },
-                    set: { stateStore.selectMode($0) }
+                    set: { stateOwner.selectMode($0) }
                 )) {
                     ForEach(SourceCheckMode.allCases) { mode in
                         Text(mode.label).tag(mode)
@@ -350,7 +394,7 @@ struct SourceCheckView: View {
                 case .spek:
                     SourceCheckSpekDemoView()
                 case .fakinTheFunk:
-                    SourceCheckFakinView(stateStore: $stateStore)
+                    SourceCheckFakinView(stateStore: stateStoreBinding)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

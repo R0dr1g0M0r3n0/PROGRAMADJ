@@ -37,9 +37,11 @@ private struct SamplePCMWindow: Sendable {
 
 @main
 struct AudioForgeApp: App {
+    @StateObject private var sourceCheckStateOwner = SourceCheckStateOwner()
+
     var body: some Scene {
         WindowGroup("Cross Music Editor") {
-            AnalysisWorkbench()
+            AnalysisWorkbench(sourceCheckStateOwner: sourceCheckStateOwner)
                 .frame(minWidth: 820, minHeight: 620)
         }
     }
@@ -47,6 +49,7 @@ struct AudioForgeApp: App {
 
 private struct AnalysisWorkbench: View {
     @StateObject private var playback = PlaybackController()
+    @ObservedObject private var sourceCheckStateOwner: SourceCheckStateOwner
     @State private var navigation = AnalysisWorkbenchNavigationState()
     @State private var presentation: AnalysisPresentation?
     @State private var isLoading = false
@@ -63,12 +66,16 @@ private struct AnalysisWorkbench: View {
     @State private var sampleWindowRequestID: UUID?
     @State private var analysisRequestGeneration = AnalysisRequestGeneration()
 
+    init(sourceCheckStateOwner: SourceCheckStateOwner) {
+        self.sourceCheckStateOwner = sourceCheckStateOwner
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider().overlay(Color.white.opacity(0.08))
             if navigation.destination == .sourceCheck {
-                SourceCheckView()
+                SourceCheckView(stateOwner: sourceCheckStateOwner)
             } else {
                 if let playbackError = playback.errorMessage {
                     playbackErrorBanner(playbackError)

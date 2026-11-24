@@ -400,3 +400,19 @@ Parent reviews the Source Check visual slice; collect design feedback before con
 - Verification: `cmake --build build --config Debug --target AudioForgeSourceCheckTests` — exit 0; `ctest --test-dir build -C Debug -R '^AudioForgeSourceCheckTests$' --output-on-failure` — exit 0, 1/1 passed; `cmake --build build --config Debug --target AudioForge` — exit 0; `git diff --check` — exit 0.
 - Commit evidence: local Conventional Commit `88bcced feat(source-check): add pure status dispatcher`; no push.
 - Remaining gap: this is an in-process pure seam only. The signed Agent Control companion, production relay, peer authorization, and real XPC round-trip are still absent and must be integrated separately without changing bundle IDs or trust.
+
+#### App-lifecycle-owned Source Check state (authorized next slice, 2026-11-24)
+- Baseline: branch `feature/cross-music-editor-browser-mockup`, HEAD `c211101`.
+- Objective: lift the existing `SourceCheckStateStore` into one app-lifecycle-owned observable reference shared by SwiftUI Source Check and the pure `AgentControlStatusDispatcher`.
+- Scope: `App/SourceCheckView.swift`, `App/AudioForgeApp.swift`, `App/AgentControlStatusDispatcher.swift`, `Tests/SourceCheck/source_check_test.swift`, and this task record only. Preserve unrelated dirty/untracked files and do not touch `prototypes/ui-shell`.
+- Exclusions: no XPC, companion, plist, signing, trust, playback/window/media runtime imports, or changes to synthetic/authorized provenance.
+- Route: direct sole writer explicitly requested; strict TDD RED → GREEN → REFACTOR. Source Check test target and app build are the required verification commands.
+- Checklist:
+  - [x] Add a RED test proving one lifecycle state owner can be passed to both `SourceCheckView` and `AgentControlStatusDispatcher`, and updated snapshots are visible through both paths.
+  - [x] Add the smallest SwiftUI-compatible observable reference owner, construct it at app lifecycle scope, and inject the same instance into the view and dispatcher boundary.
+  - [x] Preserve Source Check interactions and synthetic/authorized provenance; keep forbidden runtime/security integrations absent.
+  - [x] Run focused Source Check build/CTest, app build, and `git diff --check`; record exact outcomes and the still-pending companion/relay gap.
+  - [ ] Commit one scoped Conventional Commit only if checks pass; never stage unrelated prototype changes.
+- Strict TDD evidence: RED — the focused build failed as expected with unresolved `SourceCheckStateOwner`, the missing `SourceCheckView(stateOwner:)` initializer, and missing dispatcher owner initializer. GREEN — `cmake --build build --config Debug --target AudioForgeSourceCheckTests` passed; `ctest --test-dir build -C Debug -R '^AudioForgeSourceCheckTests$' --output-on-failure` passed 1/1. REFACTOR/final — `cmake --build build --config Debug --target AudioForge` passed and `git diff --check` passed.
+- Implementation: `AudioForgeApp` owns one `@StateObject SourceCheckStateOwner` and injects it into `AnalysisWorkbench`/`SourceCheckView`; the observable reference publishes updates to the value-type `SourceCheckStateStore`. `AgentControlStatusDispatcher(stateOwner:)` reads snapshots from that same owner, and the regression proves identity plus latest mode/folder/search/authorized-media values through both paths.
+- Limits: no XPC, companion, plist, signing, trust, playback/window/media runtime, or browser-prototype changes. The app-lifecycle owner is in place, but no production companion/relay constructs the dispatcher yet; external API round-trip remains pending.

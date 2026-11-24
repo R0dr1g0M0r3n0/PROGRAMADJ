@@ -18,6 +18,14 @@ struct AgentControlStatusDispatcher {
         self.existingSnapshotProvider = existingSnapshotProvider
     }
 
+    init(
+        stateOwner: SourceCheckStateOwner,
+        existingSnapshotProvider: @escaping () throws -> [String: Any] = { [:] }
+    ) {
+        self.sourceCheckSnapshotProvider = { try stateOwner.stateStore.makeSnapshot() }
+        self.existingSnapshotProvider = existingSnapshotProvider
+    }
+
     func handle(_ request: Data) -> Data {
         guard request.count <= Self.maximumRequestByteCount else {
             return response(status: "invalid_argument")

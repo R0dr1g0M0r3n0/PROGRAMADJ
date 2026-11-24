@@ -20,6 +20,7 @@ enum SourceCheckTests {
         testMediaOnlyAuthorizerUsesInProcessAuthorizationAndPersistsAPICompatibleRecords()
         testMediaOnlyAuthorizerPreservesTypedUnavailableAndAuthorizationFailures()
         testSharedStateStoreProducesBoundedSerializableSnapshot()
+        testLifecycleOwnedStateIsSharedBySourceCheckAndStatusDispatcher()
         testStatusAdapterPreservesExistingAgentControlV1Response()
         testStatusAdapterIncludesBoundedSourceCheckSnapshotWithoutPaths()
         testStatusAdapterRejectsIncompatibleAgentControlResponse()
@@ -238,6 +239,35 @@ enum SourceCheckTests {
         } catch {
             fatalError("expected the bounded snapshot error, got \(error)")
         }
+    }
+
+    private static func testLifecycleOwnedStateIsSharedBySourceCheckAndStatusDispatcher() {
+        let stateOwner = SourceCheckStateOwner()
+        let sourceCheckView = SourceCheckView(stateOwner: stateOwner)
+        let dispatcher = AgentControlStatusDispatcher(stateOwner: stateOwner)
+
+        stateOwner.selectMode(.fakinTheFunk)
+        stateOwner.selectSyntheticFolder(.house)
+        stateOwner.setSearchQuery("night")
+        stateOwner.recordAuthorizedMedia([
+            SourceCheckAuthorizedMediaSummary(id: "media-shared", name: "Night Signal.wav")
+        ])
+
+        expect(sourceCheckView.stateOwner === stateOwner, "the SwiftUI view must receive the app-lifecycle state owner instance")
+        expect(sourceCheckView.stateOwner.stateStore.mode == .fakinTheFunk, "the SwiftUI view must observe mode changes on the shared owner")
+        expect(sourceCheckView.stateOwner.stateStore.searchQuery == "night", "the SwiftUI view must observe search changes on the shared owner")
+
+        let response = dispatcher.handle(#"{"version":1,"command":"app.get_status"}"#.data(using: .utf8)!)
+        let decoded = try! JSONSerialization.jsonObject(with: response) as! [String: Any]
+        let snapshotFields = decoded["snapshot"] as! [String: Any]
+        let sourceCheckFields = snapshotFields["sourceCheck"] as! [String: Any]
+        let snapshotData = try! JSONSerialization.data(withJSONObject: sourceCheckFields)
+        let snapshot = try! SourceCheckStateSnapshot.decode(from: snapshotData)
+
+        expect(snapshot.mode == .fakinTheFunk, "the status dispatcher must read the latest mode from the shared owner")
+        expect(snapshot.selectedSyntheticFolder == .house, "the status dispatcher must read the latest folder from the shared owner")
+        expect(snapshot.searchQuery == "night", "the status dispatcher must read the latest search query from the shared owner")
+        expect(snapshot.authorizedMedia == [SourceCheckAuthorizedMediaSummary(id: "media-shared", name: "Night Signal.wav")], "the status dispatcher must read the latest authorized summaries from the shared owner")
     }
 
     private static func testStatusAdapterPreservesExistingAgentControlV1Response() {
