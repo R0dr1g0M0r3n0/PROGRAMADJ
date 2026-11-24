@@ -2,18 +2,28 @@ import Foundation
 
 @main
 enum AgentControlLaunchConfigurationTests {
+    private static var expectationFailures: [String] = []
+
     static func main() {
+        guard CommandLine.arguments.count == 2 else {
+            fail("expected the built AgentControlLaunchAgent executable path from CTest")
+        }
+        let launchAgentExecutableURL = URL(fileURLWithPath: CommandLine.arguments[1])
         let production = AgentControlLaunchConfiguration.production
         expect(production.registrationService == "com.audioforge.studio.agent-control.registration",
                "production registration Mach name must remain unchanged")
         expect(production.commandService == "com.audioforge.studio.agent-control.commands",
                "production command Mach name must remain unchanged")
 
-        let isolated = AgentControlLaunchConfiguration.testRun(identifier: "run-123")
-        expect(isolated.registrationService == "com.audioforge.studio.agent-control.registration.run-123",
+        let testRunIdentifier = UUID().uuidString.lowercased()
+        let isolated = AgentControlLaunchConfiguration.testRun(identifier: testRunIdentifier)
+        let secondRun = AgentControlLaunchConfiguration.testRun(identifier: UUID().uuidString.lowercased())
+        expect(isolated.registrationService == "com.audioforge.studio.agent-control.registration.\(testRunIdentifier)",
                "test registration Mach name must be isolated per run")
-        expect(isolated.commandService == "com.audioforge.studio.agent-control.commands.run-123",
+        expect(isolated.commandService == "com.audioforge.studio.agent-control.commands.\(testRunIdentifier)",
                "test command Mach name must be isolated per run")
+        expect(isolated.launchdLabel != secondRun.launchdLabel,
+               "each bootstrap invocation must use a unique launchd label")
         expect(isolated.launchAgentIdentifier == production.launchAgentIdentifier,
                "test config must retain the production LaunchAgent signing identity")
         expect(isolated.appIdentifier == production.appIdentifier,
@@ -22,7 +32,7 @@ enum AgentControlLaunchConfigurationTests {
                "test config must retain the production companion signing identity")
         expect(AgentControlLaunchConfiguration.fromLaunchArguments([]) == production,
                "an ordinary launch must retain the production configuration")
-        expect(AgentControlLaunchConfiguration.fromLaunchArguments(["--test-run", "run-123"]) == isolated,
+        expect(AgentControlLaunchConfiguration.fromLaunchArguments(["--test-run", testRunIdentifier]) == isolated,
                "the test launch argument must select the injected run configuration")
         expect(AgentControlLaunchConfiguration.fromLaunchArguments(["--test-run", "../prod"]) == nil,
                "test launch arguments must reject path-like run identifiers")
@@ -39,7 +49,7 @@ enum AgentControlLaunchConfigurationTests {
         expect(machServices?[isolated.commandService] == true,
                "test launchd plist must advertise the injected command Mach name")
         expect((plist["ProgramArguments"] as? [String]) == [
-            "/tmp/AgentControlLaunchAgent", "--test-run", "run-123"
+            "/tmp/AgentControlLaunchAgent", "--test-run", testRunIdentifier
         ], "test launchd job must start the test-only configuration path")
 
         let registrationInterface = AgentControlStatusRegistration.makeRegistrationRemoteInterface()
@@ -50,32 +60,25 @@ enum AgentControlLaunchConfigurationTests {
         expect(allowedEndpointClasses.contains { String(describing: $0.base) == "NSXPCListenerEndpoint" },
                "the app registration client must allow NSXPCListenerEndpoint for its endpoint argument")
 
-        let launchctlStubDirectory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("AgentControlLaunchctlStub-\(UUID().uuidString)", isDirectory: true)
-        try! FileManager.default.createDirectory(at: launchctlStubDirectory, withIntermediateDirectories: true)
-        let launchctlStub = launchctlStubDirectory.appendingPathComponent("launchctl")
-        let invocationLog = launchctlStubDirectory.appendingPathComponent("arguments.txt")
-        try! "#!/bin/sh\nprintf '%s\\n' \"$@\" > '\(invocationLog.path)'\nexit 0\n"
-            .write(to: launchctlStub, atomically: true, encoding: .utf8)
-        try! FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: launchctlStub.path)
-        let bootstrapURL = try! AgentControlTestLaunchdBootstrap.bootstrap(
-            configuration: isolated,
-            executableURL: URL(fileURLWithPath: "/tmp/AgentControlLaunchAgent"),
-            launchctlURL: launchctlStub,
-            domain: "gui/\(getuid())"
+        let launchctlDomain = "gui/\(getuid())"
+        let launchdFailures = realLaunchdBootstrapFailures(
+            firstConfiguration: isolated,
+            secondConfiguration: secondRun,
+            executableURL: launchAgentExecutableURL,
+            domain: launchctlDomain
         )
-        expect(FileManager.default.fileExists(atPath: bootstrapURL.path),
-               "bootstrap helper must write the per-run launchd property list")
-        let bootstrapArguments = (try? String(contentsOf: invocationLog, encoding: .utf8)) ?? ""
-        expect(bootstrapArguments.contains("bootstrap") && bootstrapArguments.contains(bootstrapURL.path),
-               "bootstrap helper must invoke launchctl bootstrap with the generated plist")
-        try! AgentControlTestLaunchdBootstrap.unbootstrap(
-            configuration: isolated,
-            plistURL: bootstrapURL,
-            launchctlURL: launchctlStub,
-            domain: "gui/\(getuid())"
+        if !launchdFailures.isEmpty {
+            fail("real launchd bootstrap/cleanup failed:\n- " + launchdFailures.joined(separator: "\n- "))
+        }
+        let launchdFailurePathFailures = testLaunchdFailurePaths(
+            firstConfiguration: isolated,
+            secondConfiguration: secondRun,
+            executableURL: launchAgentExecutableURL,
+            domain: launchctlDomain
         )
-        try? FileManager.default.removeItem(at: launchctlStubDirectory)
+        if !launchdFailurePathFailures.isEmpty {
+            fail("launchd failure-path checks failed:\n- " + launchdFailurePathFailures.joined(separator: "\n- "))
+        }
 
         var endpointReply: Data?
         var snapshotProviderInvocations = 0
@@ -163,14 +166,278 @@ enum AgentControlLaunchConfigurationTests {
                "injected test configuration must reach command listener construction")
         expect(isolatedAgent.commandRelay.configuration == isolated,
                "injected test configuration must reach relay construction")
-        print("AgentControlLaunchConfigurationTests: configuration and in-process checks passed; launchctl invocation was stubbed")
+        if !expectationFailures.isEmpty {
+            fail("configuration and in-process checks failed:\n- " + expectationFailures.joined(separator: "\n- "))
+        }
+        print("AgentControlLaunchConfigurationTests: configuration and in-process checks passed; real launchd bootstrap and cleanup passed")
+    }
+
+    private static func fail(_ message: String) -> Never {
+        fputs("FAIL: \(message)\n", stderr)
+        exit(EXIT_FAILURE)
+    }
+
+    private static func realLaunchdBootstrapFailures(
+        firstConfiguration: AgentControlLaunchConfiguration,
+        secondConfiguration: AgentControlLaunchConfiguration,
+        executableURL: URL,
+        domain: String
+    ) -> [String] {
+        var failures: [String] = []
+        var bootstrapped: [(AgentControlLaunchConfiguration, URL)] = []
+        var sentinels: [(URL, String)] = []
+        func removeSentinels() {
+            for (url, contents) in sentinels {
+                guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                      values.isRegularFile == true,
+                      values.isSymbolicLink != true,
+                      (try? String(contentsOf: url, encoding: .utf8)) == contents else { continue }
+                do {
+                    try FileManager.default.removeItem(at: url)
+                } catch {
+                    failures.append("could not remove test-owned sentinel \(url.path): \(error)")
+                }
+            }
+        }
+
+        do {
+            let firstURL = try AgentControlTestLaunchdBootstrap.bootstrap(
+                configuration: firstConfiguration,
+                executableURL: executableURL,
+                domain: domain
+            )
+            bootstrapped.append((firstConfiguration, firstURL))
+            let sentinelURL = firstURL.deletingLastPathComponent()
+                .appendingPathComponent("another-run-owned-file")
+            let sentinelContents = UUID().uuidString
+            try Data(sentinelContents.utf8).write(to: sentinelURL)
+            sentinels.append((sentinelURL, sentinelContents))
+
+            let plistWasWritten = FileManager.default.fileExists(atPath: firstURL.path)
+            var retainedSecondHandle: URL?
+            let secondURL = try AgentControlTestLaunchdBootstrap.bootstrap(
+                configuration: secondConfiguration,
+                executableURL: executableURL,
+                domain: domain,
+                retainHandle: {
+                    retainedSecondHandle = $0
+                    bootstrapped.append((secondConfiguration, $0))
+                }
+            )
+            record(retainedSecondHandle == secondURL,
+                   "the second real bootstrap must retain its owned label before launchctl runs", into: &failures)
+            record(firstURL.deletingLastPathComponent() != secondURL.deletingLastPathComponent(),
+                   "each bootstrap invocation must own a unique temporary directory", into: &failures)
+
+            try AgentControlTestLaunchdBootstrap.unbootstrap(
+                configuration: secondConfiguration,
+                plistURL: secondURL,
+                domain: domain
+            )
+
+            var rejectedForeignFile = false
+            do {
+                try AgentControlTestLaunchdBootstrap.unbootstrap(
+                    configuration: firstConfiguration,
+                    plistURL: firstURL,
+                    domain: domain
+                )
+            } catch {
+                rejectedForeignFile = true
+            }
+            record(rejectedForeignFile,
+                   "cleanup must refuse to boot out or delete a run when its directory contains foreign files",
+                   into: &failures)
+            record(FileManager.default.fileExists(atPath: sentinelURL.path),
+                   "ownership rejection must preserve foreign files", into: &failures)
+
+            let registeredJobs = try AgentControlTestLaunchdBootstrap.launchctlDomainOutput(domain: domain)
+            record(registeredJobs.contains(firstConfiguration.launchdLabel),
+                   "ownership rejection must leave this run's launchd job untouched", into: &failures)
+            try FileManager.default.removeItem(at: sentinelURL)
+            sentinels.removeAll { $0.0 == sentinelURL }
+
+            try AgentControlTestLaunchdBootstrap.unbootstrap(
+                configuration: firstConfiguration,
+                plistURL: firstURL,
+                domain: domain
+            )
+            try AgentControlTestLaunchdBootstrap.unbootstrap(
+                configuration: firstConfiguration,
+                plistURL: firstURL,
+                domain: domain
+            )
+            let jobsAfterCleanup = try AgentControlTestLaunchdBootstrap.launchctlDomainOutput(domain: domain)
+            record(plistWasWritten, "real launchd bootstrap must write the isolated job property list", into: &failures)
+            record(registeredJobs.contains(firstConfiguration.launchdLabel),
+                   "launchctl must report the isolated LaunchAgent after bootstrap", into: &failures)
+            record(!jobsAfterCleanup.contains(firstConfiguration.launchdLabel),
+                   "launchctl must no longer report the isolated LaunchAgent after cleanup", into: &failures)
+            record(!FileManager.default.fileExists(atPath: firstURL.path),
+                   "cleanup must remove the isolated job property list", into: &failures)
+            record(!FileManager.default.fileExists(atPath: firstURL.deletingLastPathComponent().path),
+                   "cleanup must remove the isolated temporary directory when it contains only owned files",
+                   into: &failures)
+        } catch {
+            failures.append("real launchd bootstrap/cleanup operation failed: \(error)")
+        }
+        removeSentinels()
+        failures.append(contentsOf: cleanupOwnedJobs(bootstrapped, domain: domain))
+        return failures
+    }
+
+    private static func record(_ condition: Bool, _ message: String, into failures: inout [String]) {
+        if !condition { failures.append(message) }
+    }
+
+    private static func testLaunchdFailurePaths(
+        firstConfiguration: AgentControlLaunchConfiguration,
+        secondConfiguration: AgentControlLaunchConfiguration,
+        executableURL: URL,
+        domain: String
+    ) -> [String] {
+        var failures: [String] = []
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AgentControlLaunchctlFailureTest-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            let invocationLog = directory.appendingPathComponent("launchctl.log")
+            let bootstrapCount = directory.appendingPathComponent("bootstrap-count")
+            let bootoutCount = directory.appendingPathComponent("bootout-count")
+            let launchctl = directory.appendingPathComponent("launchctl")
+            let script = """
+            #!/bin/sh
+            printf '%s\\n' "$*" >> '\(invocationLog.path)'
+            case "$1" in
+              bootstrap)
+                count=0; [ ! -f '\(bootstrapCount.path)' ] || count=$(cat '\(bootstrapCount.path)')
+                count=$((count + 1)); echo "$count" > '\(bootstrapCount.path)'
+                [ "$count" -ne 2 ] || exit 73
+                exit 0
+                ;;
+              bootout)
+                count=0; [ ! -f '\(bootoutCount.path)' ] || count=$(cat '\(bootoutCount.path)')
+                count=$((count + 1)); echo "$count" > '\(bootoutCount.path)'
+                [ "$count" -gt 4 ] || exit 74
+                exit 0
+                ;;
+              *) exit 0 ;;
+            esac
+            """
+            try script.write(to: launchctl, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: launchctl.path)
+
+            var retainedHandles: [(AgentControlLaunchConfiguration, URL)] = []
+            _ = try AgentControlTestLaunchdBootstrap.bootstrap(
+                configuration: firstConfiguration,
+                executableURL: executableURL,
+                launchctlURL: launchctl,
+                domain: domain,
+                retainHandle: { retainedHandles.append((firstConfiguration, $0)) }
+            )
+            do {
+                _ = try AgentControlTestLaunchdBootstrap.bootstrap(
+                    configuration: secondConfiguration,
+                    executableURL: executableURL,
+                    launchctlURL: launchctl,
+                    domain: domain,
+                    retainHandle: { retainedHandles.append((secondConfiguration, $0)) }
+                )
+                failures.append("the injected second bootstrap failure unexpectedly succeeded")
+            } catch {
+                record(retainedHandles.count == 2,
+                       "a failed second bootstrap must still expose its ownership-safe cleanup handle",
+                       into: &failures)
+                if let retainedSecondHandle = retainedHandles.last {
+                    record(retainedSecondHandle.0.launchdLabel == secondConfiguration.launchdLabel,
+                           "the retained failure handle must identify the second bootstrap's launchd label",
+                           into: &failures)
+                    record(FileManager.default.fileExists(atPath: retainedSecondHandle.1.path)
+                           && FileManager.default.fileExists(
+                               atPath: retainedSecondHandle.1.deletingLastPathComponent()
+                                   .appendingPathComponent(".agent-control-test-owner").path
+                           ),
+                           "automatic cleanup failure must preserve the second job's recovery files",
+                           into: &failures)
+                }
+            }
+
+            let secondHandle = retainedHandles.last!
+            let failedBootstrapCleanup = cleanupOwnedJobs(
+                [(secondHandle.0, secondHandle.1)],
+                launchctlURL: launchctl,
+                domain: domain
+            )
+            record(!failedBootstrapCleanup.isEmpty,
+                   "cleanup failure must be present in the returned failure list",
+                   into: &failures)
+            record(FileManager.default.fileExists(atPath: secondHandle.1.path),
+                   "failed bootout must preserve the plist and ownership marker for retry",
+                   into: &failures)
+            let retryFailures = cleanupOwnedJobs(
+                [(secondHandle.0, secondHandle.1)],
+                launchctlURL: launchctl,
+                domain: domain
+            )
+            record(retryFailures.isEmpty,
+                   "cleanup retry must boot out and remove the failed-bootstrap job",
+                   into: &failures)
+            record(!FileManager.default.fileExists(atPath: secondHandle.1.deletingLastPathComponent().path),
+                   "owned temporary files must be removed only after successful bootout",
+                   into: &failures)
+
+            let firstHandle = retainedHandles[0]
+            let firstCleanupFailures = cleanupOwnedJobs([firstHandle], launchctlURL: launchctl, domain: domain)
+            record(firstCleanupFailures.isEmpty,
+                   "every previously owned label must still be booted out after a later bootstrap fails",
+                   into: &failures)
+            let missingPlistHandle = try AgentControlTestLaunchdBootstrap.bootstrap(
+                configuration: firstConfiguration,
+                executableURL: executableURL,
+                launchctlURL: launchctl,
+                domain: domain
+            )
+            try FileManager.default.removeItem(at: missingPlistHandle)
+            try AgentControlTestLaunchdBootstrap.unbootstrap(
+                configuration: firstConfiguration,
+                plistURL: missingPlistHandle,
+                launchctlURL: launchctl,
+                domain: domain
+            )
+            let invocations = (try? String(contentsOf: invocationLog, encoding: .utf8)) ?? ""
+            record(invocations.contains("bootout \(domain)/\(firstConfiguration.launchdLabel)"),
+                   "a missing plist must still boot out the owned launchd label",
+                   into: &failures)
+        } catch {
+            failures.append("launchd failure-path fixture failed: \(error)")
+        }
+        try? FileManager.default.removeItem(at: directory)
+        return failures
+    }
+
+    private static func cleanupOwnedJobs(
+        _ jobs: [(AgentControlLaunchConfiguration, URL)],
+        launchctlURL: URL = URL(fileURLWithPath: "/bin/launchctl"),
+        domain: String
+    ) -> [String] {
+        var failures: [String] = []
+        for (configuration, plistURL) in jobs.reversed() {
+            do {
+                try AgentControlTestLaunchdBootstrap.unbootstrap(
+                    configuration: configuration,
+                    plistURL: plistURL,
+                    launchctlURL: launchctlURL,
+                    domain: domain
+                )
+            } catch {
+                failures.append("deferred cleanup failed for \(configuration.launchdLabel): \(error)")
+            }
+        }
+        return failures
     }
 
     private static func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
-        guard condition() else {
-            fputs("FAIL: \(message)\n", stderr)
-            exit(EXIT_FAILURE)
-        }
+        if !condition() { expectationFailures.append(message) }
     }
 
     private static func testSnapshot() -> SourceCheckStateSnapshot {

@@ -102,7 +102,10 @@ if(BUILD_TESTING)
         XCODE_ATTRIBUTE_SWIFT_OBJC_BRIDGING_HEADER "${CMAKE_SOURCE_DIR}/AgentControl/LaunchAgent-Bridging-Header.h"
         XCODE_ATTRIBUTE_SWIFT_VERSION 5.0
     )
-    add_test(NAME AudioForgeAgentControlLaunchConfigurationTests COMMAND AudioForgeAgentControlLaunchConfigurationTests)
+    add_test(NAME AudioForgeAgentControlLaunchConfigurationTests
+        COMMAND AudioForgeAgentControlLaunchConfigurationTests "$<TARGET_FILE:AudioForgeAgentControlLaunchAgent>"
+    )
+    add_dependencies(AudioForgeAgentControlLaunchConfigurationTests AudioForgeAgentControlLaunchAgent)
 
     add_executable(AudioForgeSourceCheckTests
         App/SourceCheckView.swift

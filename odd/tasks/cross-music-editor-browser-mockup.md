@@ -485,6 +485,14 @@ Parent reviews the Source Check visual slice; collect design feedback before con
   - [ ] Record exact RED/GREEN/REFACTOR, signing/launchd results, source provenance, and commit only scoped truthful changes with a Conventional Commit.
 - Work-unit route: delegated direct was overridden by the user's explicit sole-writer/no-child-agent instruction; implementation is performed by the current writer. TDD source is the user's session contract; verification runner is existing CMake/Xcode + CTest.
 
+#### Launchd bootstrap cleanup recovery (2026-11-24)
+- Scope: only the remaining test-bootstrap cleanup recovery defect in `Tests/AgentControlStatusRelay/`; no XPC five-case work, production behavior, `prototypes/ui-shell`, or unrelated paths.
+- RED — `cmake --build build --config Debug --target AudioForgeAgentControlLaunchConfigurationTests` succeeded; focused serial CTest failed with `failed bootout must preserve the plist and ownership marker for retry`. The fixture's fourth bootout succeeded during the first recovery attempt, so its state assertion was too late.
+- GREEN — the second real bootstrap now captures its ownership handle before invoking launchctl. The injected failure fixture fails bootout attempts 1–4 (automatic cleanup and first recovery), verifies the second label and owned recovery files are still present, then retries successfully on attempt 5. Deferred cleanup still iterates all retained labels; UUID isolation, real `/bin/launchctl` lifecycle calls, and missing-plist label bootout remain.
+- REFACTOR/focused verification — `cmake --build build --config Debug --target AudioForgeAgentControlLaunchConfigurationTests` — exit 0; `ctest --test-dir build -C Debug --output-on-failure -R '^AudioForgeAgentControlLaunchConfigurationTests$' --parallel 1` — exit 0, 1/1 passed. `git diff --check` is required before commit.
+- Evidence distinction: prior test records saying `launchctl invocation was stubbed` describe earlier tests and remain accurate for those runs only. The current CTest performs real `/bin/launchctl` bootstrap/print/bootout; only deterministic failure injection uses a stub executable. No signed XPC five-case results are claimed.
+- Commit: pending focused review and final verification.
+
 ### Agent Control status-registration app lifetime (authorized bounded follow-up, 2026-11-24)
 - Scope: `AgentControl/`, `App/AudioForgeApp.swift`, `Tests/AgentControlStatusRelay/`, `CMakeLists.txt`, and the two task records. Preserve all unrelated paths. One writer; no child agents.
 - RED — `cmake --build build --config Debug --target AudioForgeAgentControlLaunchConfigurationTests` exited 65 with the expected missing lifecycle-owner protocol/type in the new regression.
