@@ -19,7 +19,7 @@ enum SourceCheckTests {
         testFolderAuthorizationUsesAnInProcessProtocolWithoutPlaybackDependencies()
         testMediaOnlyAuthorizerUsesInProcessAuthorizationAndPersistsAPICompatibleRecords()
         testMediaOnlyAuthorizerPreservesTypedUnavailableAndAuthorizationFailures()
-        testSourceCheckBridgeStateKeepsSyntheticFolderSelectionSeparateFromAuthorization()
+        testSharedStateStoreProducesBoundedSerializableSnapshot()
         print("SourceCheckTests passed")
     }
 
@@ -199,33 +199,38 @@ enum SourceCheckTests {
         expectMediaAuthorizationFailure(.unavailable) { try unavailable.authorizeFolder() }
     }
 
-    private static func testSourceCheckBridgeStateKeepsSyntheticFolderSelectionSeparateFromAuthorization() {
-        var state = SourceCheckBridgeState()
-        state.selectSyntheticFolder(.house)
-        state.recordAuthorizedMedia([SourceCheckAuthorizedMediaSummary(id: "media-1", name: "Track")])
+    private static func testSharedStateStoreProducesBoundedSerializableSnapshot() {
+        var store = SourceCheckStateStore()
+        store.selectMode(.fakinTheFunk)
+        store.selectSyntheticFolder(.house)
+        store.recordAuthorizedMedia([SourceCheckAuthorizedMediaSummary(id: "media-1", name: "Authorized Track")])
+        expect(store.visibleAuthorizedMedia() == store.authorizedMedia, "authorized summaries must remain visible under the shared query")
+        store.setSearchQuery("after the signal")
 
-        expect(state.contractVersion == 1, "the shared Source Check bridge state must have an explicit schema version")
-        expect(state.selectedSyntheticFolder == .house, "API authorization must not replace the currently selected synthetic folder")
-        expect(state.authorizedMedia.count == 1, "the bridge state must retain authorization summaries independently")
-        expect(
-            state.visibleAuthorizedMedia(matching: "track") == [SourceCheckAuthorizedMediaSummary(id: "media-1", name: "Track")],
-            "authorized media summaries must propagate to the library search results"
-        )
-        expect(state.visibleAuthorizedMedia(matching: "missing").isEmpty, "authorized media must respect the library search without affecting demo rows")
-        expect(state.dataSource == .synthetic, "quality rows must remain marked synthetic until real analysis is implemented")
+        let snapshot = try! store.makeSnapshot()
+        expect(snapshot.mode == .fakinTheFunk, "the shared snapshot must expose the current Source Check mode")
+        expect(snapshot.selectedSyntheticFolder == .house, "the shared snapshot must expose the selected synthetic folder")
+        expect(snapshot.searchQuery == "after the signal", "the shared snapshot must expose the current library search query")
+        expect(snapshot.authorizedMedia == [SourceCheckAuthorizedMediaSummary(id: "media-1", name: "Authorized Track")], "the shared snapshot must expose authorized media summaries")
+        expect(snapshot.syntheticQualityProvenance == .syntheticDemo, "quality values must carry explicit synthetic provenance")
+        expect(snapshot.authorizedMediaProvenance == .authorizedMediaSummaries, "authorized rows must carry explicit authorization-summary provenance")
 
-        let encoded = try! JSONEncoder().encode(state)
-        let decoded = try! JSONDecoder().decode(SourceCheckBridgeState.self, from: encoded)
-        expect(decoded == state, "the versioned Source Check bridge state must round-trip")
+        store.setSearchQuery("missing")
+        expect(store.visibleAuthorizedMedia().isEmpty, "the shared search query must filter authorized summaries without changing synthetic demo data")
 
-        let unsupportedState = #"{"contractVersion":2,"selectedSyntheticFolder":"house","authorizedMedia":[],"dataSource":"synthetic"}"#.data(using: .utf8)!
+        let encoded = try! JSONEncoder().encode(snapshot)
+        expect(encoded.count <= SourceCheckStateSnapshot.maximumEncodedByteCount, "the shared state snapshot must have a bounded encoded size")
+        let decoded = try! SourceCheckStateSnapshot.decode(from: encoded)
+        expect(decoded == snapshot, "the shared Source Check snapshot must round-trip through Codable")
+
+        let oversized = Data(repeating: 0x20, count: SourceCheckStateSnapshot.maximumEncodedByteCount + 1)
         do {
-            _ = try JSONDecoder().decode(SourceCheckBridgeState.self, from: unsupportedState)
-            fatalError("the bridge state must reject unsupported schema versions")
-        } catch let error as SourceCheckBridgeContractError {
-            expect(error == .unsupportedVersion(2), "unsupported bridge schema versions must remain explicit")
+            _ = try SourceCheckStateSnapshot.decode(from: oversized)
+            fatalError("the snapshot decoder must reject input exceeding its byte bound")
+        } catch let error as SourceCheckStateSnapshotError {
+            expect(error == .snapshotTooLarge, "oversized snapshots must return an explicit bounded-state error")
         } catch {
-            fatalError("expected a typed bridge version error, got \(error)")
+            fatalError("expected the bounded snapshot error, got \(error)")
         }
     }
 

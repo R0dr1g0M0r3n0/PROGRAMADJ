@@ -6,57 +6,142 @@ struct SourceCheckAuthorizedMediaSummary: Codable, Equatable {
     let name: String
 }
 
-enum SourceCheckBridgeDataSource: String, Codable {
-    case synthetic
+enum SourceCheckDataProvenance: String, Codable {
+    case syntheticDemo
+    case authorizedMediaSummaries
 }
 
-struct SourceCheckBridgeState: Codable, Equatable {
+enum SourceCheckStateSnapshotError: Swift.Error, Equatable {
+    case unsupportedVersion(Int)
+    case snapshotTooLarge
+    case invalidSnapshot
+}
+
+struct SourceCheckStateSnapshot: Codable, Equatable {
     static let currentVersion = 1
+    static let maximumEncodedByteCount = 256 * 1024
+    private static let maximumSearchQueryByteCount = 4096
+    private static let maximumAuthorizedMediaCount = 2048
+    private static let maximumMediaIDByteCount = 64
+    private static let maximumMediaNameByteCount = 1024
 
     let contractVersion: Int
-    private(set) var selectedSyntheticFolder: SourceCheckFolder
-    private(set) var authorizedMedia: [SourceCheckAuthorizedMediaSummary]
-    let dataSource: SourceCheckBridgeDataSource
+    let mode: SourceCheckMode
+    let selectedSyntheticFolder: SourceCheckFolder
+    let searchQuery: String
+    let authorizedMedia: [SourceCheckAuthorizedMediaSummary]
+    let syntheticQualityProvenance: SourceCheckDataProvenance
+    let authorizedMediaProvenance: SourceCheckDataProvenance
 
-    init() {
-        contractVersion = Self.currentVersion
-        selectedSyntheticFolder = .allMusic
-        authorizedMedia = []
-        dataSource = .synthetic
+    init(
+        contractVersion: Int = Self.currentVersion,
+        mode: SourceCheckMode,
+        selectedSyntheticFolder: SourceCheckFolder,
+        searchQuery: String,
+        authorizedMedia: [SourceCheckAuthorizedMediaSummary],
+        syntheticQualityProvenance: SourceCheckDataProvenance = .syntheticDemo,
+        authorizedMediaProvenance: SourceCheckDataProvenance = .authorizedMediaSummaries
+    ) {
+        self.contractVersion = contractVersion
+        self.mode = mode
+        self.selectedSyntheticFolder = selectedSyntheticFolder
+        self.searchQuery = searchQuery
+        self.authorizedMedia = authorizedMedia
+        self.syntheticQualityProvenance = syntheticQualityProvenance
+        self.authorizedMediaProvenance = authorizedMediaProvenance
     }
 
     private enum CodingKeys: String, CodingKey {
-        case contractVersion, selectedSyntheticFolder, authorizedMedia, dataSource
+        case contractVersion, mode, selectedSyntheticFolder, searchQuery, authorizedMedia
+        case syntheticQualityProvenance, authorizedMediaProvenance
     }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let version = try values.decode(Int.self, forKey: .contractVersion)
         guard version == Self.currentVersion else {
-            throw SourceCheckBridgeContractError.unsupportedVersion(version)
+            throw SourceCheckStateSnapshotError.unsupportedVersion(version)
         }
         contractVersion = version
+        mode = try values.decode(SourceCheckMode.self, forKey: .mode)
         selectedSyntheticFolder = try values.decode(SourceCheckFolder.self, forKey: .selectedSyntheticFolder)
+        searchQuery = try values.decode(String.self, forKey: .searchQuery)
         authorizedMedia = try values.decode([SourceCheckAuthorizedMediaSummary].self, forKey: .authorizedMedia)
-        dataSource = try values.decode(SourceCheckBridgeDataSource.self, forKey: .dataSource)
+        syntheticQualityProvenance = try values.decode(SourceCheckDataProvenance.self, forKey: .syntheticQualityProvenance)
+        authorizedMediaProvenance = try values.decode(SourceCheckDataProvenance.self, forKey: .authorizedMediaProvenance)
+        guard Self.isValid(self) else { throw SourceCheckStateSnapshotError.invalidSnapshot }
+    }
+
+    static func decode(from data: Data) throws -> Self {
+        guard data.count <= maximumEncodedByteCount else {
+            throw SourceCheckStateSnapshotError.snapshotTooLarge
+        }
+        return try JSONDecoder().decode(Self.self, from: data)
+    }
+
+    static func isValid(_ snapshot: Self) -> Bool {
+        snapshot.searchQuery.utf8.count <= maximumSearchQueryByteCount
+            && snapshot.authorizedMedia.count <= maximumAuthorizedMediaCount
+            && snapshot.authorizedMedia.allSatisfy {
+                !$0.id.isEmpty && $0.id.utf8.count <= maximumMediaIDByteCount
+                    && !$0.name.isEmpty && $0.name.utf8.count <= maximumMediaNameByteCount
+            }
+            && snapshot.syntheticQualityProvenance == .syntheticDemo
+            && snapshot.authorizedMediaProvenance == .authorizedMediaSummaries
+    }
+}
+
+struct SourceCheckStateStore {
+    private(set) var mode: SourceCheckMode
+    private(set) var selectedSyntheticFolder: SourceCheckFolder
+    private(set) var searchQuery: String
+    private(set) var authorizedMedia: [SourceCheckAuthorizedMediaSummary]
+
+    init() {
+        mode = .spek
+        selectedSyntheticFolder = .allMusic
+        searchQuery = ""
+        authorizedMedia = []
+    }
+
+    mutating func selectMode(_ mode: SourceCheckMode) {
+        self.mode = mode
     }
 
     mutating func selectSyntheticFolder(_ folder: SourceCheckFolder) {
         selectedSyntheticFolder = folder
     }
 
+    mutating func setSearchQuery(_ query: String) {
+        searchQuery = query
+    }
+
     mutating func recordAuthorizedMedia(_ media: [SourceCheckAuthorizedMediaSummary]) {
         authorizedMedia = media
     }
 
-    func visibleAuthorizedMedia(matching searchText: String) -> [SourceCheckAuthorizedMediaSummary] {
-        guard !searchText.isEmpty else { return authorizedMedia }
-        return authorizedMedia.filter { $0.name.localizedCaseInsensitiveContains(searchText) }
+    func visibleAuthorizedMedia() -> [SourceCheckAuthorizedMediaSummary] {
+        guard !searchQuery.isEmpty else { return authorizedMedia }
+        return authorizedMedia.filter { $0.name.localizedCaseInsensitiveContains(searchQuery) }
     }
-}
 
-enum SourceCheckBridgeContractError: Swift.Error, Equatable {
-    case unsupportedVersion(Int)
+    func makeSnapshot() throws -> SourceCheckStateSnapshot {
+        let snapshot = SourceCheckStateSnapshot(
+            contractVersion: SourceCheckStateSnapshot.currentVersion,
+            mode: mode,
+            selectedSyntheticFolder: selectedSyntheticFolder,
+            searchQuery: searchQuery,
+            authorizedMedia: authorizedMedia
+        )
+        guard SourceCheckStateSnapshot.isValid(snapshot) else {
+            throw SourceCheckStateSnapshotError.invalidSnapshot
+        }
+        let encoded = try JSONEncoder().encode(snapshot)
+        guard encoded.count <= SourceCheckStateSnapshot.maximumEncodedByteCount else {
+            throw SourceCheckStateSnapshotError.snapshotTooLarge
+        }
+        return snapshot
+    }
 }
 
 protocol SourceCheckAgentControlTransport {
@@ -129,7 +214,7 @@ enum SourceCheckAgentControlFolderAuthorization {
     }
 }
 
-enum SourceCheckMode: String, CaseIterable, Identifiable {
+enum SourceCheckMode: String, CaseIterable, Codable, Identifiable {
     case spek
     case fakinTheFunk
 
@@ -178,7 +263,7 @@ struct SourceCheckModeSelection {
 }
 
 struct SourceCheckView: View {
-    @State private var selection = SourceCheckModeSelection()
+    @State private var stateStore = SourceCheckStateStore()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -187,8 +272,8 @@ struct SourceCheckView: View {
                     .font(.system(size: 13, weight: .semibold))
                 Spacer(minLength: 8)
                 Picker("Modo de Source Check", selection: Binding(
-                    get: { selection.selectedMode },
-                    set: { selection.select($0) }
+                    get: { stateStore.mode },
+                    set: { stateStore.selectMode($0) }
                 )) {
                     ForEach(SourceCheckMode.allCases) { mode in
                         Text(mode.label).tag(mode)
@@ -205,11 +290,11 @@ struct SourceCheckView: View {
             Divider().overlay(Color.white.opacity(0.08))
 
             Group {
-                switch selection.selectedMode {
+                switch stateStore.mode {
                 case .spek:
                     SourceCheckSpekDemoView()
                 case .fakinTheFunk:
-                    SourceCheckFakinView()
+                    SourceCheckFakinView(stateStore: $stateStore)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -440,18 +525,19 @@ private struct DemoTrack: Identifiable {
 }
 
 struct SourceCheckFakinView: View {
-    @State private var searchText = ""
+    @Binding private var stateStore: SourceCheckStateStore
     @State private var qualityFilter = DemoQualityFilter.all
-    @State private var folderNavigation = SourceCheckFolderNavigation()
     @State private var columnWidths = SourceCheckColumnWidths()
     @State private var resizingColumn: SourceCheckColumn?
     @State private var resizeOriginWidth = 0.0
     @State private var authorizationMessage: String?
-    @State private var bridgeState = SourceCheckBridgeState()
-
     private let folderAuthorizer: any SourceCheckFolderAuthorizing
 
-    init(folderAuthorizer: (any SourceCheckFolderAuthorizing)? = nil) {
+    init(
+        stateStore: Binding<SourceCheckStateStore>,
+        folderAuthorizer: (any SourceCheckFolderAuthorizing)? = nil
+    ) {
+        self._stateStore = stateStore
         self.folderAuthorizer = folderAuthorizer ?? SourceCheckMediaFolderAuthorizationService()
     }
 
@@ -465,8 +551,8 @@ struct SourceCheckFakinView: View {
 
     private var visibleTracks: [DemoTrack] {
         tracks.filter { track in
-            let matchesSearch = searchText.isEmpty || "\(track.id) \(track.artist) \(track.album)".localizedCaseInsensitiveContains(searchText)
-            return folderNavigation.includes(trackFolder: track.folder) && matchesSearch && qualityFilter.includes(track.quality)
+            let matchesSearch = stateStore.searchQuery.isEmpty || "\(track.id) \(track.artist) \(track.album)".localizedCaseInsensitiveContains(stateStore.searchQuery)
+            return stateStore.selectedSyntheticFolder.contains(trackFolder: track.folder) && matchesSearch && qualityFilter.includes(track.quality)
         }
     }
 
@@ -523,7 +609,7 @@ struct SourceCheckFakinView: View {
             Button("Autorizar carpeta") {
                 do {
                     let media = try folderAuthorizer.authorizeFolder()
-                    bridgeState.recordAuthorizedMedia(media)
+                    stateStore.recordAuthorizedMedia(media)
                     authorizationMessage = media.isEmpty
                         ? "No se encontraron archivos de audio compatibles."
                         : "Carpeta autorizada: \(media.count) archivo(s)."
@@ -558,7 +644,7 @@ struct SourceCheckFakinView: View {
                 .foregroundStyle(.white.opacity(0.48))
             ForEach(SourceCheckFolder.allCases) { folder in
                 Button {
-                    folderNavigation.select(folder)
+                    stateStore.selectSyntheticFolder(folder)
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: folder.symbol)
@@ -567,23 +653,23 @@ struct SourceCheckFakinView: View {
                         Text(folder.label)
                             .lineLimit(1)
                         Spacer(minLength: 0)
-                        if folderNavigation.selectedFolder == folder {
+                        if stateStore.selectedSyntheticFolder == folder {
                             Image(systemName: "checkmark")
                                 .font(.system(size: 9, weight: .bold))
                                 .accessibilityHidden(true)
                         }
                     }
-                        .font(.system(size: 11, weight: folderNavigation.selectedFolder == folder ? .semibold : .regular))
+                        .font(.system(size: 11, weight: stateStore.selectedSyntheticFolder == folder ? .semibold : .regular))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 7)
-                        .background(folderNavigation.selectedFolder == folder ? Color.cyan.opacity(0.19) : .clear, in: RoundedRectangle(cornerRadius: 5))
+                        .background(stateStore.selectedSyntheticFolder == folder ? Color.cyan.opacity(0.19) : .clear, in: RoundedRectangle(cornerRadius: 5))
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(folderNavigation.selectedFolder == folder ? Color.cyan : Color.white.opacity(0.74))
+                .foregroundStyle(stateStore.selectedSyntheticFolder == folder ? Color.cyan : Color.white.opacity(0.74))
                 .accessibilityLabel("\(folder.label), carpeta de ejemplo local")
-                .accessibilityValue(folderNavigation.selectedFolder == folder ? "Seleccionada" : "No seleccionada")
-                .accessibilityAddTraits(folderNavigation.selectedFolder == folder ? .isSelected : [])
+                .accessibilityValue(stateStore.selectedSyntheticFolder == folder ? "Seleccionada" : "No seleccionada")
+                .accessibilityAddTraits(stateStore.selectedSyntheticFolder == folder ? .isSelected : [])
                 .accessibilityIdentifier("source-check-folder-\(folder.rawValue)")
             }
             Spacer()
@@ -597,7 +683,10 @@ struct SourceCheckFakinView: View {
     private var libraryTable: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                TextField("Buscar en la biblioteca", text: $searchText)
+                TextField("Buscar en la biblioteca", text: Binding(
+                    get: { stateStore.searchQuery },
+                    set: { stateStore.setSearchQuery($0) }
+                ))
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 280)
                     .accessibilityLabel("Buscar pistas")
@@ -615,13 +704,13 @@ struct SourceCheckFakinView: View {
                 ScrollView(.horizontal) {
                     VStack(spacing: 0) {
                         columnHeaders
-                        ForEach(bridgeState.visibleAuthorizedMedia(matching: searchText), id: \.id) { media in
+                        ForEach(stateStore.visibleAuthorizedMedia(), id: \.id) { media in
                             authorizedMediaRow(media)
                         }
                         ForEach(visibleTracks) { track in
                             trackRow(track)
                         }
-                        if visibleTracks.isEmpty && bridgeState.visibleAuthorizedMedia(matching: searchText).isEmpty {
+                        if visibleTracks.isEmpty && stateStore.visibleAuthorizedMedia().isEmpty {
                             Text("No hay pistas que coincidan con la búsqueda.")
                                 .font(.system(size: 12))
                                 .foregroundStyle(.white.opacity(0.55))

@@ -319,6 +319,19 @@ Parent reviews the Source Check visual slice; collect design feedback before con
 - The extracted protocol has one operation, returns only authorized-media summaries, and has no `PlaybackController`, `AgentControlCommand`, window, XPC, or security-scope types in its signature. `SourceCheckAgentControlClient` conforms, and the regression exercises it through an existential. No CMake source registration was needed because the protocol lives in the already-registered `App/SourceCheckView.swift`.
 - Remaining integration gap: no production in-process implementation is wired into `SourceCheckView`; this contract does not make the folder picker or API live from the UI. The API's current `MediaAuthorizationService` is not imported, and its dispatcher/playback/window coupling is unchanged.
 
+#### Shared Source Check state owner (authorized preparatory slice, 2026-11-24)
+- Objective: make the live Source Check UI state available as a shared, bounded, serializable value for a future Agent Control dispatcher.
+- Scope: `App/SourceCheckView.swift`, `Tests/SourceCheck/source_check_test.swift`, and this task record only. Keep the existing media-authorizer path and synthetic fallback.
+- Constraints: no `app.get_status`, API dispatcher import, XPC, bundle-ID/trust change, audio processing, user-file access during tests, or `prototypes/ui-shell` edits.
+- Route: direct sole writer explicitly requested; strict TDD; focused CMake/CTest and app build.
+- Checklist:
+  - [x] Add RED coverage for mode, selected synthetic folder, search query, authorized summaries, provenance, versioned Codable round-trip, and snapshot bounds.
+  - [x] Replace duplicated view-local mode/folder/search/authorization state with the shared store while preserving current UI behavior and the synthetic fallback.
+  - [x] Run Source Check build/CTest, app build, and `git diff --check`; record exact results and commit one scoped Conventional Commit if safe.
+- TDD evidence: RED — `cmake --build build --config Debug --target AudioForgeSourceCheckTests` failed with missing `SourceCheckStateStore`, `SourceCheckStateSnapshot`, and provenance symbols. GREEN — the focused target built successfully and CTest passed 1/1. REFACTOR — the store became the source of truth for the SwiftUI mode, folder, search, and authorized-media state; the app target built successfully and `git diff --check` passed.
+- Implementation: `SourceCheckStateStore` now owns the shared UI/API-facing values; `SourceCheckStateSnapshot` is versioned `Codable`, validates provenance and field bounds, and rejects payloads above 256 KiB. The existing synthetic demo rows and media-only authorizer remain unchanged in behavior. No `app.get_status`, API dispatcher, XPC, bundle-ID, trust, or browser-prototype changes were introduced.
+- Commit: local Conventional Commit `refactor(source-check): extract shared Source Check state owner`; no push.
+
 #### Source Check media-only authorizer (2026-11-24)
 - Objective: wire the Source Check “Autorizar carpeta” control to a production, in-process media-folder authorization service while excluding playback, window control, direct XPC, and trust changes.
 - Scope: `App/SourceCheckMediaFolderAuthorization.swift`, `App/SourceCheckView.swift`, `Tests/SourceCheck/source_check_test.swift`, `CMakeLists.txt`, and this task record only.
