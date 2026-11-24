@@ -23,6 +23,9 @@ enum SourceCheckTests {
         testStatusAdapterPreservesExistingAgentControlV1Response()
         testStatusAdapterIncludesBoundedSourceCheckSnapshotWithoutPaths()
         testStatusAdapterRejectsIncompatibleAgentControlResponse()
+        testStatusDispatcherProducesExistingV1StatusEnvelope()
+        testStatusDispatcherRejectsInvalidRequestsWithoutCallingProviders()
+        testStatusDispatcherBoundsResponsesAndRejectsPathOrBookmarkData()
         print("SourceCheckTests passed")
     }
 
@@ -299,6 +302,107 @@ enum SourceCheckTests {
             SourceCheckAuthorizedMediaSummary(id: "id-\($0)", name: String(repeating: "x", count: 1024))
         })
         expectStatusAdapterFailure(.snapshotTooLarge, from: makeAgentControlStatusFixture(), state: state)
+    }
+
+    private static func testStatusDispatcherProducesExistingV1StatusEnvelope() {
+        var state = SourceCheckStateStore()
+        state.selectMode(.fakinTheFunk)
+        state.selectSyntheticFolder(.house)
+        state.setSearchQuery("late night")
+        state.recordAuthorizedMedia([
+            SourceCheckAuthorizedMediaSummary(id: "media-42", name: "Late Night.wav")
+        ])
+        let sourceCheckSnapshot = try! state.makeSnapshot()
+        let existingSnapshot: [String: Any] = [
+            "loaded": true,
+            "mediaName": "Current Track.wav",
+            "transport": ["isPlaying": false],
+            "positionSeconds": NSNull(),
+            "durationSeconds": 183.5,
+            "selection": NSNull(),
+            "errorCode": NSNull()
+        ]
+        let dispatcher = AgentControlStatusDispatcher(
+            sourceCheckSnapshotProvider: { sourceCheckSnapshot },
+            existingSnapshotProvider: { existingSnapshot }
+        )
+
+        let response = dispatcher.handle(#"{"version":1,"command":"app.get_status"}"#.data(using: .utf8)!)
+        let decoded = try! JSONSerialization.jsonObject(with: response) as! [String: Any]
+        let snapshot = decoded["snapshot"] as! [String: Any]
+        let sourceCheckFields = snapshot["sourceCheck"] as! [String: Any]
+        let sourceCheckData = try! JSONSerialization.data(withJSONObject: sourceCheckFields)
+        let sourceCheck = try! SourceCheckStateSnapshot.decode(from: sourceCheckData)
+
+        expect(decoded["version"] as? Int == 1, "the pure status dispatcher must return Agent Control protocol v1")
+        expect(decoded["status"] as? String == "completed", "a valid app.get_status request must complete")
+        expect(snapshot["loaded"] as? Bool == true, "the pure dispatcher must retain the existing status snapshot fields")
+        expect(snapshot["mediaName"] as? String == "Current Track.wav", "the pure dispatcher must retain the existing media name")
+        expect(sourceCheck.mode == .fakinTheFunk, "the dispatched Source Check snapshot must reflect the provider state")
+        expect(sourceCheck.selectedSyntheticFolder == .house, "the dispatched snapshot must preserve the selected synthetic folder")
+        expect(sourceCheck.syntheticQualityProvenance == .syntheticDemo, "synthetic quality provenance must be retained")
+        expect(sourceCheck.authorizedMedia == [SourceCheckAuthorizedMediaSummary(id: "media-42", name: "Late Night.wav")], "authorized media summaries must be retained")
+        expect(sourceCheck.authorizedMediaProvenance == .authorizedMediaSummaries, "authorized-media provenance must be retained")
+        expect(response.count <= AgentControlStatusDispatcher.maximumEncodedResponseByteCount, "the dispatched response must respect the shared size bound")
+    }
+
+    private static func testStatusDispatcherRejectsInvalidRequestsWithoutCallingProviders() {
+        var providerCalled = false
+        let snapshot = try! SourceCheckStateStore().makeSnapshot()
+        let dispatcher = AgentControlStatusDispatcher(sourceCheckSnapshotProvider: {
+            providerCalled = true
+            return snapshot
+        })
+        let invalidRequests = [
+            Data(#"{"version":2,"command":"app.get_status"}"#.utf8),
+            Data(#"{"version":1,"command":"playback.play"}"#.utf8),
+            Data(#"{"version":1,"command":"app.get_status","extra":true}"#.utf8),
+            Data(repeating: 0x20, count: AgentControlStatusDispatcher.maximumRequestByteCount + 1)
+        ]
+
+        let responses = invalidRequests.map(dispatcher.handle)
+        expect(responseStatus(responses[0]) == "unsupported", "unsupported request versions must be rejected")
+        expect(responseStatus(responses[1]) == "unsupported", "commands outside app.get_status must be rejected")
+        expect(responseStatus(responses[2]) == "invalid_argument", "unexpected request fields must be rejected")
+        expect(responseStatus(responses[3]) == "invalid_argument", "oversized requests must be rejected")
+        expect(!providerCalled, "invalid requests must not evaluate the Source Check state provider")
+    }
+
+    private static func testStatusDispatcherBoundsResponsesAndRejectsPathOrBookmarkData() {
+        let oversizedSnapshot = SourceCheckStateSnapshot(
+            mode: .fakinTheFunk,
+            selectedSyntheticFolder: .allMusic,
+            searchQuery: "",
+            authorizedMedia: (0..<2048).map {
+                SourceCheckAuthorizedMediaSummary(id: "media-\($0)", name: String(repeating: "x", count: 1024))
+            }
+        )
+        let oversizedDispatcher = AgentControlStatusDispatcher(sourceCheckSnapshotProvider: { oversizedSnapshot })
+        let request = Data(#"{"version":1,"command":"app.get_status"}"#.utf8)
+        let oversizedResponse = oversizedDispatcher.handle(request)
+        expect(responseStatus(oversizedResponse) == "unavailable", "a source snapshot exceeding the response limit must fail closed")
+        expect(oversizedResponse.count <= AgentControlStatusDispatcher.maximumEncodedResponseByteCount, "even failure responses must stay within the response limit")
+
+        let pathSnapshot = SourceCheckStateSnapshot(
+            mode: .fakinTheFunk,
+            selectedSyntheticFolder: .allMusic,
+            searchQuery: "",
+            authorizedMedia: [SourceCheckAuthorizedMediaSummary(id: "media-safe", name: "/Users/private/Music/Track.wav")]
+        )
+        let pathDispatcher = AgentControlStatusDispatcher(
+            sourceCheckSnapshotProvider: { pathSnapshot },
+            existingSnapshotProvider: { ["bookmarkData": "private-bookmark"] }
+        )
+        let pathResponse = pathDispatcher.handle(request)
+        let pathText = String(data: pathResponse, encoding: .utf8) ?? ""
+        expect(responseStatus(pathResponse) == "unavailable", "path-like snapshot values and bookmark fields must be rejected")
+        expect(!pathText.contains("/Users/private") && !pathText.contains("private-bookmark"), "failure responses must not leak paths or bookmarks")
+    }
+
+    private static func responseStatus(_ data: Data) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: data),
+              let fields = object as? [String: Any] else { return nil }
+        return fields["status"] as? String
     }
 
     private static func makeAgentControlStatusFixture() -> Data {

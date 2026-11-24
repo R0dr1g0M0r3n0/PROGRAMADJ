@@ -42,6 +42,7 @@ add_executable(AudioForge MACOSX_BUNDLE
     App/PlaybackTimeline.swift
     App/SourceCheckView.swift
     App/SourceCheckMediaFolderAuthorization.swift
+    App/AgentControlStatusDispatcher.swift
 )
 target_link_libraries(AudioForge PRIVATE AudioForgeBridge)
 set_target_properties(AudioForge PROPERTIES
@@ -57,6 +58,7 @@ if(BUILD_TESTING)
     add_executable(AudioForgeSourceCheckTests
         App/SourceCheckView.swift
         App/SourceCheckMediaFolderAuthorization.swift
+        App/AgentControlStatusDispatcher.swift
         Tests/SourceCheck/source_check_test.swift
     )
     target_link_libraries(AudioForgeSourceCheckTests PRIVATE "-framework SwiftUI" "-framework AppKit")
