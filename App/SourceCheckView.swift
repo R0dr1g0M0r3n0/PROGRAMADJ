@@ -144,6 +144,62 @@ struct SourceCheckStateStore {
     }
 }
 
+/// Decorates an already-produced Agent Control v1 status response.
+/// This adapter does not own or expose an app.get_status route.
+enum SourceCheckStatusResponseAdapter {
+    enum Error: Swift.Error, Equatable {
+        case incompatibleStatusResponse
+        case snapshotTooLarge
+    }
+
+    static let maximumEncodedResponseByteCount = SourceCheckStateSnapshot.maximumEncodedByteCount
+
+    static func addingSourceCheckSnapshot(
+        to response: Data,
+        state: SourceCheckStateStore
+    ) throws -> Data {
+        guard let object = try? JSONSerialization.jsonObject(with: response),
+              var responseFields = object as? [String: Any],
+              let version = responseFields["version"] as? NSNumber,
+              CFGetTypeID(version) != CFBooleanGetTypeID(),
+              version.intValue == 1,
+              let status = responseFields["status"] as? String,
+              status == "completed",
+              var snapshot = responseFields["snapshot"] as? [String: Any] else {
+            throw Error.incompatibleStatusResponse
+        }
+
+        let sourceCheckSnapshot: SourceCheckStateSnapshot
+        do {
+            sourceCheckSnapshot = try state.makeSnapshot()
+        } catch SourceCheckStateSnapshotError.snapshotTooLarge {
+            throw Error.snapshotTooLarge
+        } catch {
+            throw Error.incompatibleStatusResponse
+        }
+
+        let encodedSourceCheckSnapshot: Data
+        do {
+            encodedSourceCheckSnapshot = try JSONEncoder().encode(sourceCheckSnapshot)
+        } catch {
+            throw Error.incompatibleStatusResponse
+        }
+
+        guard let sourceCheckObject = try? JSONSerialization.jsonObject(with: encodedSourceCheckSnapshot),
+              let sourceCheckFields = sourceCheckObject as? [String: Any] else {
+            throw Error.incompatibleStatusResponse
+        }
+        snapshot["sourceCheck"] = sourceCheckFields
+        responseFields["snapshot"] = snapshot
+
+        guard let decoratedResponse = try? JSONSerialization.data(withJSONObject: responseFields, options: [.sortedKeys]),
+              decoratedResponse.count <= maximumEncodedResponseByteCount else {
+            throw Error.snapshotTooLarge
+        }
+        return decoratedResponse
+    }
+}
+
 protocol SourceCheckAgentControlTransport {
     func send(request: Data, timeoutSeconds: Int) throws -> Data
 }

@@ -332,6 +332,22 @@ Parent reviews the Source Check visual slice; collect design feedback before con
 - Implementation: `SourceCheckStateStore` now owns the shared UI/API-facing values; `SourceCheckStateSnapshot` is versioned `Codable`, validates provenance and field bounds, and rejects payloads above 256 KiB. The existing synthetic demo rows and media-only authorizer remain unchanged in behavior. No `app.get_status`, API dispatcher, XPC, bundle-ID, trust, or browser-prototype changes were introduced.
 - Commit: local Conventional Commit `refactor(source-check): extract shared Source Check state owner`; no push.
 
+#### `app.get_status` Source Check snapshot adapter (authorized next slice, 2026-11-24)
+- Objective: extend the existing Agent Control v1 successful `app.get_status` response with the live shared Source Check snapshot, preserving the established playback snapshot contract.
+- Scope: `App/SourceCheckView.swift`, `Tests/SourceCheck/source_check_test.swift`, and this task record only. Do not add an endpoint/command or dispatcher, and do not touch `prototypes/ui-shell` or unrelated dirty/untracked files.
+- Constraint/evidence: this UI branch has no Agent Control runtime or `app.get_status` dispatcher. The API branch’s existing response is `{version:1,status:"completed",snapshot:{loaded,mediaName,transport,positionSeconds,durationSeconds,selection,errorCode}}`; its dispatcher is coupled to playback/media authorization/window control. Therefore implement only a tested response adapter that decorates an already-produced compatible response; explicitly do not claim the route is wired or the companion/XPC round-trip is live.
+- Security: keep bundle IDs, signing, peer trust, playback and window-control behavior unchanged; expose only the existing snapshot’s authorized `{id,name}` summaries and provenance, never media paths/bookmarks.
+- Route: direct sole writer, explicitly requested; strict TDD RED → GREEN → REFACTOR. Trigger evidence: user explicitly prohibited subagent tools; one existing Swift source/test pair plus task record, API runtime absent on this branch.
+- Checklist:
+  - [x] Add RED tests for compatibility with the existing v1 `app.get_status` response and nested Source Check snapshot, bounded output, and no path/bookmark leakage.
+  - [x] Implement the smallest shared adapter boundary without fabricating a route or dispatcher.
+  - [x] Run focused native tests, app build, and `git diff --check`; record the exact remaining live runtime/companion gap.
+  - [x] Commit one scoped Conventional Commit if checks pass; do not push.
+- TDD evidence: RED — `cmake --build build --config Debug --target AudioForgeSourceCheckTests` failed with `cannot find type 'SourceCheckStatusResponseAdapter' in scope` at the new adapter assertions. GREEN — the same target built successfully; focused CTest passed 1/1. REFACTOR — the adapter validates the existing v1 response envelope, preserves all existing playback fields, adds only `snapshot.sourceCheck`, enforces the 256 KiB response bound, and rejects incompatible status/version or oversized state. `cmake --build build --config Debug --target AudioForge` succeeded and `git diff --check` passed.
+- Implementation: `SourceCheckStatusResponseAdapter` in `App/SourceCheckView.swift` decorates an already-produced compatible Agent Control status response with the versioned `SourceCheckStateSnapshot`. It exposes only `{id,name}` authorized summaries and provenance; it does not serialize paths/bookmarks and does not add `app.get_status`, a dispatcher, XPC, or a companion route.
+- Commit evidence: local Conventional Commit `feat(source-check): adapt status response with shared snapshot` (not pushed).
+- Remaining gap: this branch still has no Agent Control runtime, dispatcher, signed companion, or production relay, so this adapter is not a live API/XPC connection. A later bounded integration must supply that route without changing bundle IDs, signing, peer trust, playback, or window-control behavior.
+
 #### Source Check media-only authorizer (2026-11-24)
 - Objective: wire the Source Check “Autorizar carpeta” control to a production, in-process media-folder authorization service while excluding playback, window control, direct XPC, and trust changes.
 - Scope: `App/SourceCheckMediaFolderAuthorization.swift`, `App/SourceCheckView.swift`, `Tests/SourceCheck/source_check_test.swift`, `CMakeLists.txt`, and this task record only.

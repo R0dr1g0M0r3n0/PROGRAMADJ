@@ -20,6 +20,9 @@ enum SourceCheckTests {
         testMediaOnlyAuthorizerUsesInProcessAuthorizationAndPersistsAPICompatibleRecords()
         testMediaOnlyAuthorizerPreservesTypedUnavailableAndAuthorizationFailures()
         testSharedStateStoreProducesBoundedSerializableSnapshot()
+        testStatusAdapterPreservesExistingAgentControlV1Response()
+        testStatusAdapterIncludesBoundedSourceCheckSnapshotWithoutPaths()
+        testStatusAdapterRejectsIncompatibleAgentControlResponse()
         print("SourceCheckTests passed")
     }
 
@@ -231,6 +234,116 @@ enum SourceCheckTests {
             expect(error == .snapshotTooLarge, "oversized snapshots must return an explicit bounded-state error")
         } catch {
             fatalError("expected the bounded snapshot error, got \(error)")
+        }
+    }
+
+    private static func testStatusAdapterPreservesExistingAgentControlV1Response() {
+        let response = makeAgentControlStatusFixture()
+        let baseline = try! JSONSerialization.jsonObject(with: response) as! [String: Any]
+        let baselineSnapshot = baseline["snapshot"] as! [String: Any]
+        var state = SourceCheckStateStore()
+        state.selectMode(.fakinTheFunk)
+        state.setSearchQuery("night drive")
+
+        let adapted = try! SourceCheckStatusResponseAdapter.addingSourceCheckSnapshot(to: response, state: state)
+        let result = try! JSONSerialization.jsonObject(with: adapted) as! [String: Any]
+        let resultSnapshot = result["snapshot"] as! [String: Any]
+
+        expect(result["version"] as? Int == 1, "the Source Check adapter must preserve Agent Control protocol version 1")
+        expect(result["status"] as? String == "completed", "the Source Check adapter must preserve the completed status")
+        for key in ["loaded", "mediaName", "transport", "positionSeconds", "durationSeconds", "selection", "errorCode"] {
+            expect(
+                NSDictionary(dictionary: ["value": resultSnapshot[key] ?? NSNull()])
+                    .isEqual(to: ["value": baselineSnapshot[key] ?? NSNull()]),
+                "the Source Check adapter must preserve existing playback status field \(key)"
+            )
+        }
+        expect(resultSnapshot["sourceCheck"] != nil, "the compatible status snapshot must include Source Check state")
+    }
+
+    private static func testStatusAdapterIncludesBoundedSourceCheckSnapshotWithoutPaths() {
+        let response = makeAgentControlStatusFixture()
+        var state = SourceCheckStateStore()
+        state.selectMode(.fakinTheFunk)
+        state.selectSyntheticFolder(.house)
+        state.setSearchQuery("authorized song")
+        state.recordAuthorizedMedia([
+            SourceCheckAuthorizedMediaSummary(id: "authorized-id", name: "Authorized Song")
+        ])
+
+        let adapted = try! SourceCheckStatusResponseAdapter.addingSourceCheckSnapshot(to: response, state: state)
+        let object = try! JSONSerialization.jsonObject(with: adapted) as! [String: Any]
+        let responseSnapshot = object["snapshot"] as! [String: Any]
+        let sourceCheckObject = responseSnapshot["sourceCheck"] as! [String: Any]
+        let sourceCheckData = try! JSONSerialization.data(withJSONObject: sourceCheckObject)
+        let decoded = try! SourceCheckStateSnapshot.decode(from: sourceCheckData)
+        let serialized = String(data: adapted, encoding: .utf8)!
+
+        expect(adapted.count <= SourceCheckStatusResponseAdapter.maximumEncodedResponseByteCount, "the decorated status response must stay within the shared byte bound")
+        expect(decoded.mode == .fakinTheFunk, "the Agent Control snapshot must carry the current Source Check mode")
+        expect(decoded.selectedSyntheticFolder == .house, "the Agent Control snapshot must preserve the selected synthetic folder")
+        expect(decoded.authorizedMedia == [SourceCheckAuthorizedMediaSummary(id: "authorized-id", name: "Authorized Song")], "the Agent Control snapshot must carry authorized media summaries")
+        expect(decoded.authorizedMediaProvenance == .authorizedMediaSummaries, "authorized media provenance must remain explicit")
+        expect(!serialized.contains("/Users/") && !serialized.contains("/Music/"), "the status response must not disclose media folder paths")
+        expect(!containsPathOrBookmarkField(object), "the status response must not expose path or bookmark fields")
+    }
+
+    private static func testStatusAdapterRejectsIncompatibleAgentControlResponse() {
+        var state = SourceCheckStateStore()
+        let wrongStatus = #"{"version":1,"status":"unauthorized","snapshot":{}}"#.data(using: .utf8)!
+        let malformed = #"{"version":2,"status":"completed","snapshot":{}}"#.data(using: .utf8)!
+
+        expectStatusAdapterFailure(.incompatibleStatusResponse, from: wrongStatus, state: state)
+        expectStatusAdapterFailure(.incompatibleStatusResponse, from: malformed, state: state)
+        state.recordAuthorizedMedia((0..<2048).map {
+            SourceCheckAuthorizedMediaSummary(id: "id-\($0)", name: String(repeating: "x", count: 1024))
+        })
+        expectStatusAdapterFailure(.snapshotTooLarge, from: makeAgentControlStatusFixture(), state: state)
+    }
+
+    private static func makeAgentControlStatusFixture() -> Data {
+        let playbackSnapshot: [String: Any] = [
+            "loaded": false,
+            "mediaName": NSNull(),
+            "transport": ["isPlaying": false],
+            "positionSeconds": NSNull(),
+            "durationSeconds": NSNull(),
+            "selection": NSNull(),
+            "errorCode": NSNull()
+        ]
+        return try! JSONSerialization.data(withJSONObject: [
+            "version": 1,
+            "status": "completed",
+            "snapshot": playbackSnapshot
+        ])
+    }
+
+    private static func containsPathOrBookmarkField(_ value: Any) -> Bool {
+        if let object = value as? [String: Any] {
+            return object.contains { key, nested in
+                let normalized = key.lowercased()
+                return normalized.contains("path") || normalized.contains("bookmark")
+                    || containsPathOrBookmarkField(nested)
+            }
+        }
+        if let values = value as? [Any] {
+            return values.contains(where: containsPathOrBookmarkField)
+        }
+        return false
+    }
+
+    private static func expectStatusAdapterFailure(
+        _ expected: SourceCheckStatusResponseAdapter.Error,
+        from response: Data,
+        state: SourceCheckStateStore
+    ) {
+        do {
+            _ = try SourceCheckStatusResponseAdapter.addingSourceCheckSnapshot(to: response, state: state)
+            fatalError("expected Source Check status adapter to fail with \(expected)")
+        } catch let error as SourceCheckStatusResponseAdapter.Error {
+            expect(error == expected, "status adapter failures must retain their typed reason")
+        } catch {
+            fatalError("expected a typed status adapter error, got \(error)")
         }
     }
 
