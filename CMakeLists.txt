@@ -43,8 +43,13 @@ add_executable(AudioForge MACOSX_BUNDLE
     App/SourceCheckView.swift
     App/SourceCheckMediaFolderAuthorization.swift
     App/AgentControlStatusDispatcher.swift
+    AgentControl/AgentControlStatusEndpoint.swift
+    AgentControl/AgentControlStatusRegistration.swift
+    AgentControl/AgentControlLaunchConfiguration.swift
+    AgentControl/AgentControlPeerIdentity.mm
 )
-target_link_libraries(AudioForge PRIVATE AudioForgeBridge)
+target_link_libraries(AudioForge PRIVATE AudioForgeBridge "-framework Security")
+set_source_files_properties(AgentControl/AgentControlPeerIdentity.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 set_target_properties(AudioForge PROPERTIES
     OUTPUT_NAME "Cross Music Editor"
     MACOSX_BUNDLE_BUNDLE_NAME "Cross Music Editor"
@@ -54,7 +59,51 @@ set_target_properties(AudioForge PROPERTIES
     XCODE_ATTRIBUTE_SWIFT_VERSION 5.0
 )
 
+add_executable(AudioForgeAgentControlLaunchAgent MACOSX_BUNDLE
+    AgentControl/AgentControlLaunchAgent.swift
+    AgentControl/AgentControlLaunchAgentMain.swift
+    AgentControl/AgentControlLaunchConfiguration.swift
+    AgentControl/AgentControlCommandRelay.swift
+    AgentControl/AgentControlRequestTimeout.swift
+    AgentControl/AgentControlPeerIdentity.mm
+    AgentControl/AgentControlWireResponse.swift
+)
+target_link_libraries(AudioForgeAgentControlLaunchAgent PRIVATE "-framework Foundation" "-framework Security")
+set_source_files_properties(AgentControl/AgentControlPeerIdentity.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+set_target_properties(AudioForgeAgentControlLaunchAgent PROPERTIES
+    MACOSX_BUNDLE_GUI_IDENTIFIER com.audioforge.studio.agent-control.launch-agent
+    XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER com.audioforge.studio.agent-control.launch-agent
+    XCODE_ATTRIBUTE_SWIFT_OBJC_BRIDGING_HEADER "${CMAKE_SOURCE_DIR}/AgentControl/LaunchAgent-Bridging-Header.h"
+    XCODE_ATTRIBUTE_SWIFT_VERSION 5.0
+)
+
 if(BUILD_TESTING)
+    add_executable(AudioForgeAgentControlLaunchConfigurationTests
+        AgentControl/AgentControlLaunchConfiguration.swift
+        AgentControl/AgentControlLaunchAgent.swift
+        AgentControl/AgentControlCommandRelay.swift
+        AgentControl/AgentControlRequestTimeout.swift
+        AgentControl/AgentControlPeerIdentity.mm
+        AgentControl/AgentControlWireResponse.swift
+        AgentControl/AgentControlStatusEndpoint.swift
+        AgentControl/AgentControlStatusRegistration.swift
+        Tests/AgentControlStatusRelay/AgentControlTestLaunchdBootstrap.swift
+        App/SourceCheckView.swift
+        App/SourceCheckMediaFolderAuthorization.swift
+        App/AgentControlStatusDispatcher.swift
+        Tests/AgentControlStatusRelay/agent_control_launch_configuration_test.swift
+    )
+    target_link_libraries(AudioForgeAgentControlLaunchConfigurationTests PRIVATE "-framework Foundation" "-framework Security" "-framework SwiftUI" "-framework AppKit")
+    target_include_directories(AudioForgeAgentControlLaunchConfigurationTests PRIVATE AgentControl)
+    target_compile_options(AudioForgeAgentControlLaunchConfigurationTests PRIVATE
+        "$<$<COMPILE_LANGUAGE:Swift>:-parse-as-library>"
+    )
+    set_target_properties(AudioForgeAgentControlLaunchConfigurationTests PROPERTIES
+        XCODE_ATTRIBUTE_SWIFT_OBJC_BRIDGING_HEADER "${CMAKE_SOURCE_DIR}/AgentControl/LaunchAgent-Bridging-Header.h"
+        XCODE_ATTRIBUTE_SWIFT_VERSION 5.0
+    )
+    add_test(NAME AudioForgeAgentControlLaunchConfigurationTests COMMAND AudioForgeAgentControlLaunchConfigurationTests)
+
     add_executable(AudioForgeSourceCheckTests
         App/SourceCheckView.swift
         App/SourceCheckMediaFolderAuthorization.swift

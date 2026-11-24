@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.audioforge.studio.agent-control.launch-agent</string>
+    <key>BundleProgram</key>
+    <string>Contents/Library/LaunchAgents/AudioForgeAgentControlLaunchAgent.app/Contents/MacOS/AudioForgeAgentControlLaunchAgent</string>
+    <key>MachServices</key>
+    <dict>
+        <key>com.audioforge.studio.agent-control.registration</key>
+        <true/>
+        <key>com.audioforge.studio.agent-control.commands</key>
+        <true/>
+    </dict>
+</dict>
+</plist>

@@ -37,7 +37,19 @@ private struct SamplePCMWindow: Sendable {
 
 @main
 struct AudioForgeApp: App {
-    @StateObject private var sourceCheckStateOwner = SourceCheckStateOwner()
+    @StateObject private var sourceCheckStateOwner: SourceCheckStateOwner
+    @StateObject private var agentControlStatusRegistrationOwner: AgentControlStatusRegistrationOwner
+
+    init() {
+        let sourceCheckStateOwner = SourceCheckStateOwner()
+        _sourceCheckStateOwner = StateObject(wrappedValue: sourceCheckStateOwner)
+        let registration = AgentControlStatusRegistration(
+            dispatcher: AgentControlStatusDispatcher(stateOwner: sourceCheckStateOwner)
+        )
+        _agentControlStatusRegistrationOwner = StateObject(
+            wrappedValue: AgentControlStatusRegistrationOwner(registration: registration)
+        )
+    }
 
     var body: some Scene {
         WindowGroup("Cross Music Editor") {
