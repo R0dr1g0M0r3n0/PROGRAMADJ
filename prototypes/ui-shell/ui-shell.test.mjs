@@ -45,6 +45,57 @@ test('all visible shell and editor copy is localized to professional Spanish', (
     'Expected internal quality states to remain unchanged');
 });
 
+test('specialist workspaces and dynamic feedback use Spanish UI copy', () => {
+  const app = fixture('app.js');
+  const sourceCheck = fixture('source-check.react.js');
+  const ui = `${html}\n${app}\n${sourceCheck}`;
+  for (const phrase of [
+    'Reset anchor', 'Ableton-style clip view', 'Clip Detail and warp map',
+    'Sample waveform', 'Sample controls', 'Undo edit', 'Reset samples',
+    'Original fixture loaded.', 'Version readings', 'Spectrum profile',
+    'does not repair or render audio', 'Illustrative modules only',
+    'Beat grid on', 'Nudge selected +1 tick', 'Warp map status',
+    'Authoritative mapping', 'Final version metadata', 'Selected final version',
+    'Editing Candidate A', 'Complete every metadata field before saving.',
+    'Workspace layout controls are ready.', 'Docked left',
+    'synthetic source', 'No audio is played',
+  ]) assert.ok(!ui.includes(phrase), `Unexpected untranslated UI copy: ${phrase}`);
+  for (const phrase of [
+    'Restablecer ancla', 'Forma de onda de muestra', 'Controles de muestra',
+    'Deshacer edición', 'Restablecer muestras', 'Lecturas de versiones',
+    'Perfil de espectro', 'No conecta iZotope ni procesa audio',
+    'Cuadrícula rítmica activada', 'Mapa de tempo', 'Versión final',
+    'Completa todos los campos de metadatos antes de guardar.',
+  ]) assert.ok(ui.includes(phrase), `Expected localized specialist copy: ${phrase}`);
+});
+
+test('workspace headings, accessible names, and feedback are localized', () => {
+  const expected = {
+    restoration: ['>Restauración</h1>', 'Banco de restauración sintético'],
+    warp: ['>Ajuste de tempo</h1>', 'Detalles del clip y mapa de tempo'],
+    'hot-cues-grid': ['>Edición de Hot Cues / cuadrícula</h1>'],
+    tags: ['>Etiquetas</h1>', 'Editando los metadatos de Candidata A'],
+    'sample-repair': ['>Reparación de muestras</h1>'],
+    analysis: ['>Análisis</h1>'],
+  };
+  for (const [route, phrases] of Object.entries(expected)) {
+    const rendered = renderWorkspace(route).html;
+    for (const phrase of phrases) assert.ok(rendered.includes(phrase), `${route}: ${phrase}`);
+  }
+  const app = fixture('app.js');
+  for (const phrase of ['Cuadrícula rítmica desactivada', 'Etiquetas guardadas para', 'Anclaje ${zero(i + 1)}']) {
+    assert.ok(app.includes(phrase), `Expected localized feedback: ${phrase}`);
+  }
+});
+
+test('panel layout feedback uses readable Spanish names instead of internal identifiers', () => {
+  const app = fixture('app.js');
+  assert.doesNotMatch(app, /\? 'Expand' : 'Collapse'/);
+  assert.doesNotMatch(app, /panelAction\.replace\('-'/);
+  assert.match(app, /item\.getAttribute\('aria-label'\)/);
+  assert.match(app, /'Expandir' : 'Contraer'/);
+});
+
 test('the local shell opens Source Check and links the five editor steps in order', () => {
   assert.match(html, /<title>Cross Music Editor<\/title>/, 'Expected the document title to identify the editor');
   const links = [...html.matchAll(/href="#([\w-]+)" data-workspace(?: aria-current="page")?>([^<]*(?:<[^>]+>[^<]*)*?)<\/a>/g)];
@@ -317,7 +368,9 @@ function renderWorkspace(route) {
         classList: { toggle() {} },
         style: { properties: {}, setProperty(name, value) { this.properties[name] = value; } },
         setAttribute(name, value) { this.attributes[name] = value; },
-        focus() {},
+        focus() {}, open: false,
+        showModal() { this.open = true; },
+        close() { this.open = false; events.get('close')?.(); },
         addEventListener: (type, handler) => events.set(type, handler),
         fire: (type, event) => events.get(type)?.(event),
         querySelector: node,
@@ -361,10 +414,9 @@ test('each workspace uses the shared header to identify its own collection, trac
   const sources = {
     library: 'Sesión Night Transit',
     'dj-preparation': 'Night Transit',
-    restoration: 'Night Transit',
     warp: 'Night Transit',
-    'sample-repair': 'Synthetic Impulse',
-    analysis: 'Master Comparison',
+    'sample-repair': 'Impulso sintético',
+    analysis: 'Comparación de másteres',
   };
   for (const [route, source] of Object.entries(sources)) {
     const { html: rendered } = renderWorkspace(route);
@@ -509,10 +561,10 @@ test('Library leads with an offline track register whose waveform silhouettes fo
 test('editor steps compose dedicated views for their audio tasks', () => {
   const render = (route) => renderWorkspace(route).html;
   assert.match(render('source-check'), /data-source-check-react-root/);
-  assert.match(render('restoration'), /RX-style repair overview[\s\S]*Audacity-style affordance/);
-  assert.match(render('warp'), /Ableton-style clip view[\s\S]*data-warp-map="shared"/);
-  assert.match(render('hot-cues-grid'), /data-warp-map="shared"[\s\S]*same warp offsets/);
-  assert.match(render('tags'), /Selected final version[\s\S]*id="final-version"/);
+  assert.match(render('restoration'), /class="panel rx-workbench"/);
+  assert.match(render('warp'), /Vista de clips inspirada en Ableton[\s\S]*data-warp-map="shared"/);
+  assert.match(render('hot-cues-grid'), /data-warp-map="shared"[\s\S]*mismos desplazamientos/);
+  assert.match(render('tags'), /Versión final seleccionada[\s\S]*id="final-version"/);
 });
 
 test('the workspace exposes local data with tabular digits, scoped table overflow, and reduced motion', () => {
@@ -622,11 +674,11 @@ test('editor screens identify read-only source inspection and preserve the share
   const app = fixture('app.js');
   assert.match(app, /function sourceCheckPage\(\)[\s\S]*?data-source-check-react-root/);
   assert.match(app, /CrossMusicSourceCheck\.mount/);
-  assert.match(app, /function hotCuesGridPage\(\)[\s\S]*?authoritative warp\/grid map/);
+  assert.match(app, /function hotCuesGridPage\(\)[\s\S]*?mapa de referencia de tempo y ritmo/);
   assert.match(app, /data-warp-map/);
-  assert.match(app, /function tagsPage\(\)[\s\S]*?Selected final version/);
-  assert.match(app, /RX-style repair overview[\s\S]*Audacity-style affordance/);
-  assert.match(app, /Ableton-style clip view/);
+  assert.match(app, /function tagsPage\(\)[\s\S]*?Versión final seleccionada/);
+  assert.match(app, /function restorationEditorPage\(\)[\s\S]*?\$\{rxWorkbench\(\)\}/);
+  assert.match(app, /Vista de clips inspirada en Ableton/);
 });
 
 test('panel controls expose selection, movement, resizing, collapse, workspace storage and reset', () => {
@@ -650,7 +702,7 @@ test('metadata edits save only to the selected final-version fixture with visibl
   assert.match(app, /data-tag-field="genre"/);
   assert.match(app, /data-tag-save/);
   assert.match(app, /id="tag-status"[^>]*role="status"/);
-  assert.match(app, /Saved tags for/);
+  assert.match(app, /Etiquetas guardadas para/);
 });
 
 test('Source Check uses an isolated React component for Spek-style source inspection', () => {
@@ -687,8 +739,8 @@ test('Spek canvas keeps only file facts, spectrum scales, and a black intensity 
   assert.match(component, /className: 'codec-facts'/);
   assert.match(component, /className: 'spectrogram-axis-y'/);
   assert.match(component, /className: 'spectrogram-axis-x'/);
-  assert.match(styles, /\.spectrogram-frame::after[\s\S]*dB/,
-    'Expected a dB scale on the right side of the spectrogram');
+  assert.match(styles, /\.spectrogram-db-scale\s*\{[\s\S]*color:/,
+    'Expected a semantic dB scale on the right side of the spectrogram');
   assert.match(styles, /\.spectrogram-axis-x\s*\{[^}]*grid-row:\s*2/,
     'Expected time labels on the bottom edge of the spectrogram');
   assert.match(styles, /\.spectrogram-section\s*\{[^}]*background:\s*#000/i,
@@ -701,8 +753,60 @@ test('Spek canvas keeps only file facts, spectrum scales, and a black intensity 
     'Expected the decorative legend and explanatory caption to be removed');
   assert.match(styles, /\.synthetic-player\s*\{[^}]*display:\s*none/,
     'Expected player controls to stay outside the Spek canvas');
-  assert.match(styles, /hue-rotate\(48deg\)/,
-    'Expected the spectrum palette to use blue, purple, and green intensities');
+  assert.match(component, /const SPEK_PALETTE = \[\s*'#1c104d',\s*'#2d2ca8',\s*'#1a73d1',\s*'#14c9dc',\s*'#38d56b',\s*'#f6ed59',\s*\]/,
+    'Expected the spectrogram to declare the native Spek purple-to-yellow palette');
+  assert.match(component, /SPEK_PALETTE\[Math\.min\(SPEK_PALETTE\.length - 1,/,
+    'Expected energy bands to select explicit Spek palette stops');
+  assert.match(styles, /\.legend-low\s*\{[^}]*background:\s*#2d2ca8;/);
+  assert.match(styles, /\.legend-mid\s*\{[^}]*background:\s*#14c9dc;/);
+  assert.match(styles, /\.legend-high\s*\{[^}]*background:\s*#f6ed59;/);
+  assert.doesNotMatch(component, /#ffad68|#68d7cc|#81aef1|hue-rotate\(/i,
+    'Expected no decorative orange/cyan/blue override or broad hue rotation');
+  assert.doesNotMatch(styles, /\.legend-(?:low|mid|high)[^}]*#ffad68|\.legend-(?:low|mid|high)[^}]*#68d7cc|\.legend-(?:low|mid|high)[^}]*#81aef1|hue-rotate\(/i,
+    'Expected Spek CSS to avoid the old decorative palette and hue rotation');
+});
+
+test('Spek intensity keeps its native palette without hue or saturation transforms', () => {
+  const component = fixture('source-check.react.js');
+  const styles = fixture('studio.css');
+  assert.match(component, /const SPEK_PALETTE = \[\s*'#1c104d',\s*'#2d2ca8',\s*'#1a73d1',\s*'#14c9dc',\s*'#38d56b',\s*'#f6ed59',\s*\]/,
+    'Expected deep violet, blue, cyan, green, and yellow intensity stops');
+  assert.match(styles, /\.spectrogram\s*>\s*rect\s*\{\s*fill:\s*#000\s*!important;\s*\}/,
+    'Expected a pure black spectrogram canvas');
+  const intensityRule = styles.match(/\.spectrogram\s*>\s*g:last-child\s*\{[^}]*\}/)?.[0] ?? '';
+  assert.match(intensityRule, /transform:\s*none/,
+    'Expected dense spectrogram columns to remain sharp instead of blurred');
+  assert.doesNotMatch(intensityRule, /filter:|hue-rotate\(|saturate\(/i,
+    'Expected no blur, hue, or saturation transform on the intensity bands');
+  assert.doesNotMatch(`${component}\n${styles}`, /#ffad68|#68d7cc|#81aef1/i,
+    'Expected no decorative pink, orange, or unrelated legacy accent bands');
+});
+
+test('Spek canvas renders dense vertical texture, two-line metadata, and a labeled dB color scale', () => {
+  const component = fixture('source-check.react.js');
+  const styles = fixture('studio.css');
+  assert.match(component, /const columns = 256;/,
+    'Expected enough narrow time columns to avoid broad spectral blobs');
+  assert.match(component, /const rows = 64;/,
+    'Expected fine frequency resolution across the spectrogram');
+  assert.match(component, /\['24 kHz', '20 kHz', '10 kHz', '1 kHz', '0 Hz'\]/,
+    'Expected the frequency axis to cover 0–24 kHz');
+  assert.match(component, /className: 'spectrogram-db-scale'/,
+    'Expected a semantic right-side dynamic-range scale');
+  assert.match(component, /\['0 dB', '−20 dB', '−40 dB', '−60 dB', '−80 dB', '−100 dB', '−120 dB'\]/,
+    'Expected readable dB labels spanning 0 to −120 dB');
+  assert.match(component, /className: 'spectrogram-color-legend'/,
+    'Expected a dedicated narrow color legend at the far right');
+  assert.match(styles, /\.source-fact-strip\s*\{[^}]*grid-template-rows:\s*auto\s+auto/,
+    'Expected the absolute file path and codec facts to occupy two distinct lines');
+  assert.match(styles, /\.spectrogram-frame\s*\{[^}]*grid-template-columns:[^;]*2\.7rem[^;]*\.55rem/,
+    'Expected separate dB labels and a narrow color legend beyond the plot');
+  assert.match(styles, /\.spectrogram-db-scale\s*\{[^}]*grid-column:\s*3/,
+    'Expected the decibel scale between the plot and the far-right color legend');
+  assert.match(styles, /\.spectrogram-color-legend\s*\{[^}]*linear-gradient\(/,
+    'Expected the legend to communicate intensity with the native Spek gradient');
+  assert.match(styles, /linear-gradient\(to top,\s*#1c104d[^;]*#2d2ca8[^;]*#1a73d1[^;]*#14c9dc[^;]*#38d56b[^;]*#f6ed59/,
+    'Expected the color legend to preserve every required Spek palette stop in order');
 });
 
 test('Spek reconstruction uses a native-style toolbar and a continuous full-width spectrogram', () => {
@@ -712,10 +816,14 @@ test('Spek reconstruction uses a native-style toolbar and a continuous full-widt
     'Expected compact Open, Save, Help controls and a centered Spek title');
   assert.match(app, /class="spek-toolbar-actions"[\s\S]*?Abrir[\s\S]*?Guardar[\s\S]*?Ayuda/,
     'Expected compact Open, Save, and Help controls');
-  assert.match(styles, /\.spek-toolbar\s*\{[^}]*background:\s*#252526/i,
-    'Expected the Spek toolbar to use the same dark surface as the IDE shell');
-  assert.match(styles, /\.spectrogram\s*>\s*g:last-child\s*\{[^}]*filter:\s*blur\(/,
-    'Expected neighboring intensity cells to blend into continuous bands');
+  assert.match(styles, /\.spek-toolbar\s*\{[^}]*background:\s*#dedede/i,
+    'Expected the Spek toolbar to use a pale gray native-style surface');
+  assert.match(styles, /\.spek-toolbar-action\[aria-label="Abrir archivo"\]::before\s*\{[^}]*content:/,
+    'Expected a decorative Open icon while retaining the control accessible name');
+  assert.match(styles, /\.spek-toolbar-action\[aria-label="Guardar análisis"\]::before\s*\{[^}]*content:/,
+    'Expected a decorative Save icon while retaining the control accessible name');
+  assert.match(styles, /\.spectrogram\s*>\s*g:last-child\s*\{[^}]*transform:\s*none/,
+    'Expected dense spectrogram columns to remain sharp instead of blending into soft blobs');
   assert.match(styles, /\.spectrogram\s*\{[^}]*width:\s*100%/,
     'Expected the plot to span the full analysis width');
   assert.doesNotMatch(styles, /\.spectrogram\s*\{[^}]*border-radius:/,
@@ -736,26 +844,47 @@ test('Fakin mode switch is right-aligned and exposes an accessible selected stat
     'Expected the mode switch to align to the toolbar right edge');
 });
 
-test('Fakin surface contains the synthetic library and all requested metadata without cover or player', () => {
+test('Fakin surface contains the synthetic library and all requested metadata with a visual-only player', () => {
   const app = fixture('app.js');
   const surface = app.match(/id="fakin-library-view"([\s\S]*?)<\/section>/)?.[1] ?? '';
   for (const marker of [
     'Carpetas', 'Buscar', 'Estado', 'Calidad', 'Artista', 'Título', 'Nombre del archivo',
-    'Álbum', 'Ruta', 'Samplerate', 'Bits por sample', 'Duración', 'Tamaño', 'Fecha',
-    'Silencio', 'Clipping', 'Máx. clipping', 'Comentarios',
+    'Álbum', 'Ruta', 'Frecuencia de muestreo', 'Bits por muestra', 'Duración', 'Tamaño', 'Fecha',
+    'Silencio', 'Recorte', 'Recorte máx.', 'Comentarios',
   ]) assert.ok(app.includes(marker), `Expected Fakin mode to show ${marker}`);
-  assert.doesNotMatch(surface, /source-preview-artwork|synthetic-player|source-preview-transport/i,
-    'Fakin mode must not include cover art or a bottom player');
+  assert.match(surface, /class="fakin-player"/, 'Expected the visual-only bottom player');
+  assert.doesNotMatch(surface, /source-preview-artwork/, 'Cover art remains outside this surface');
+});
+
+test('Fakin includes the observed reference columns in their displayed order', () => {
+  const app = fixture('app.js');
+  const columns = app.match(/const fakinColumns = \[([\s\S]*?)\];/)?.[1] ?? '';
+  const expected = ['Estado', 'Artista', 'Título', 'Nombre del archivo', 'Álbum', 'Ruta', 'Frecuencia de muestreo', 'Bits por muestra', 'Nombre de archivo y ruta de ac...', 'Duración', 'Tamaño', 'Fecha', 'Silencio', 'Recorte', 'Recorte máx.', 'Comentarios', 'Tasa de bits / Bit...', 'Duración r...', 'Tasa de bits real / Bitrat...', 'Extensión de arc...', 'Género', 'Frecuencia', 'ReplayGain (Canci...', 'ReplayGain (Alb...', 'Channelmo...', 'Conductor', 'Compositor', 'Año', 'Número de pi...', 'Artista de un ál...', 'vbr', 'Vendor', 'Image co...', 'BPM'];
+  assert.deepEqual([...columns.matchAll(/'([^']+)'/g)].map((match) => match[1]), expected);
+  const { node } = renderWorkspace('source-check');
+  node('.spek-toolbar').fire('click', { target: { closest: (selector) => selector === '[data-source-mode]' ? { dataset: { sourceMode: 'fakin' } } : null } });
+  const row = node('#fakin-file-table-body').innerHTML.match(/<tr[^>]*>(.*?)<\/tr>/)?.[1] ?? '';
+  assert.equal((row.match(/<td>/g) ?? []).length, expected.length);
+});
+
+test('Fakin table keeps compact single-line rows and honors individual column widths', () => {
+  const styles = fixture('studio.css');
+  assert.match(styles, /\.fakin-file-table\s*\{[^}]*width:\s*calc\(/,
+    'Expected table width to derive from its resizable columns');
+  assert.match(styles, /\.fakin-file-table th:first-child\s*\{[^}]*width:\s*auto/,
+    'Expected the global 55% first-header width to be overridden');
+  assert.match(styles, /\.fakin-file-table th,\s*\.fakin-file-table td\s*\{[^}]*white-space:\s*nowrap[^}]*text-overflow:\s*ellipsis/,
+    'Expected compact, truncated single-line metadata cells');
 });
 
 test('Fakin metadata columns start with balanced practical widths', () => {
   const app = fixture('app.js');
   const widths = app.match(/const fakinInitialColumnWidths = \[([^\]]+)\]/)?.[1]
     .split(',').map(Number) ?? [];
-  assert.equal(widths.length, 14, 'Expected one initial width for each metadata column');
-  assert.ok(widths[0] >= 150 && widths[1] >= 170 && widths[2] >= 190 && widths[4] >= 190,
+  assert.equal(widths.length, 34, 'Expected one initial width for each metadata column');
+  assert.ok(widths[1] >= 150 && widths[2] >= 170 && widths[3] >= 190 && widths[5] >= 190,
     'Expected artist, title, filename, and path to have generous initial widths');
-  for (const index of [5, 6, 9, 10, 11, 12]) {
+  for (const index of [0, 6, 7, 11, 12, 13, 14]) {
     assert.ok(widths[index] <= 140, `Expected technical/status column ${index + 1} to stay compact`);
   }
 });
@@ -788,8 +917,8 @@ test('Fakin pointer and keyboard resizing change only the active column', () => 
   });
   const table = node('.fakin-file-table');
   const view = node('#fakin-library-view');
-  assert.equal(table.style.properties['--fakin-column-width-0'], '190px');
-  assert.equal(table.style.properties['--fakin-column-width-1'], '210px');
+  assert.equal(table.style.properties['--fakin-column-width-0'], '90px');
+  assert.equal(table.style.properties['--fakin-column-width-1'], '190px');
   const handle = { dataset: { fakinResize: '0' } };
   view.fire('pointerdown', {
     target: { closest: (selector) => selector === '[data-fakin-resize]' ? handle : null },
@@ -797,15 +926,15 @@ test('Fakin pointer and keyboard resizing change only the active column', () => 
   });
   windowEvents.get('pointermove')({ clientX: 145 });
   windowEvents.get('pointerup')();
-  assert.equal(table.style.properties['--fakin-column-width-0'], '235px');
-  assert.equal(table.style.properties['--fakin-column-width-1'], '210px');
+  assert.equal(table.style.properties['--fakin-column-width-0'], '135px');
+  assert.equal(table.style.properties['--fakin-column-width-1'], '190px');
 
   view.fire('keydown', {
     target: { closest: (selector) => selector === '[data-fakin-resize]' ? handle : null },
     key: 'ArrowRight', preventDefault() {},
   });
-  assert.equal(table.style.properties['--fakin-column-width-0'], '247px');
-  assert.equal(table.style.properties['--fakin-column-width-1'], '210px');
+  assert.equal(table.style.properties['--fakin-column-width-0'], '147px');
+  assert.equal(table.style.properties['--fakin-column-width-1'], '190px');
 });
 
 test('Fakin horizontal scrolling stays inside the metadata table region', () => {
@@ -844,6 +973,7 @@ test('Fakin and Spek controls toggle the active view and their accessible state'
 
 test('Source Check React receives the selected file, folder breadcrumb, and synthetic quality facts', () => {
   const component = fixture('source-check.react.js');
+  const styles = fixture('studio.css');
   const app = fixture('app.js');
   assert.match(component, /function mount\(target, initialSource\)/,
     'Expected the React root to accept the current vanilla Source Check selection');
@@ -851,6 +981,20 @@ test('Source Check React receives the selected file, folder breadcrumb, and synt
     'Expected the mounted React root to expose a selection update');
   assert.match(component, /'data-testid': 'source-check-breadcrumb'/,
     'Expected React to render the selected folder and filename breadcrumb');
+  assert.match(component, /h\('span', null, `\/synthetic-media\/\$\{source\.folderPath\}\/\$\{source\.filename\}`\)/,
+    'Expected the first visible metadata line to be an absolute, clearly synthetic demo path');
+  assert.doesNotMatch(component, /h\('span', null, source\.folderPath\)/,
+    'A relative folder and filename must not regress as the visible first line');
+  assert.match(component, /h\('dl', \{ className: 'codec-facts' \}/,
+    'Expected codec and stream facts to occupy the second metadata line');
+  assert.match(styles, /\.source-fact-strip\s*\{[^}]*grid-template-rows:\s*auto\s+auto/,
+    'Expected distinct path and codec/facts rows');
+  assert.match(styles, /\.codec-facts\s*\{[^}]*flex-wrap:\s*wrap/,
+    'Expected codec facts to wrap rather than overflow at narrow widths');
+  assert.match(component, /aria-label': `?Espectrograma[^\n]*0 Hz[^\n]*24 kHz[^\n]*sintética/i,
+    'Expected the spectrogram accessible name to explain its synthetic meaning and 0–24 kHz extent');
+  assert.doesNotMatch(component, /className: 'spectrogram-axis-y', 'aria-hidden': 'true'/,
+    'Expected the frequency scale labels to remain available to assistive technology');
   assert.match(component, /'data-quality-state': source\.quality\.id/,
     'Expected React to render the selected file quality state');
   assert.match(component, /source\.quality\.evidence/,
@@ -1082,4 +1226,548 @@ test('Source Check preview includes a mock transport and technical file metadata
     'Expected a newly selected file to reset the synthetic position');
   assert.match(app, /Previsualización ilustrativa · no se reproduce audio/,
     'Expected the preview to state clearly that the control does not play audio');
+});
+
+
+test('Fakin reference toolbar and player expose labeled visual-only controls and quality indicators', () => {
+  const app = fixture('app.js');
+  const styles = fixture('studio.css');
+  for (const label of ['Abrir carpeta', 'Analizar', 'Limpiar lista', 'Guardar lista', 'Deficiente', 'Revisar', 'Correcto', 'Sin analizar', 'Anterior', 'Detener', 'Reproducir', 'Siguiente']) {
+    assert.ok(app.includes(`aria-label="${label}`), `Expected accessible control: ${label}`);
+  }
+  assert.match(app, /class="fakin-toolbar"/);
+  assert.match(app, /class="fakin-player"/);
+  assert.match(app, /data-fakin-transport/);
+  assert.match(app, /fakin-quality-icon/);
+  assert.match(app, /solo visual|Solo visual/);
+  for (const quality of ['Healthy', 'Review', 'Poor']) assert.match(styles, new RegExp(`fakin-quality-${quality}`));
+});
+
+test('Fakin mode updates the toolbar button rather than the containing editor', () => {
+  const app = fixture('app.js');
+  assert.match(app, /document\.querySelector\('\.spek-toolbar'\)\?\.querySelector\(`\[data-source-mode=/);
+});
+
+test('Hot Cues deck shares interpolated Warp timing without moving cue audio positions', () => {
+  assert.equal(typeof model.warp.gridPositions, 'function');
+  const points = [9, 30, 57, 81];
+  const before = plain(model.warp.gridPositions(points, [0, 0, 0, 0]));
+  const after = plain(model.warp.gridPositions(points, [0, 4, 0, 0]));
+  assert.equal(before[4], 30);
+  assert.equal(after[4], 34);
+  assert.notEqual(before[3], after[3], 'Intermediate beat lines follow the edited Warp map');
+  const rendered = renderWorkspace('hot-cues-grid').html;
+  for (const marker of ['data-cue-overview', 'data-cue-phrases', 'data-cue-ruler', 'data-cue-comment', 'data-cue-palette', 'data-grid-edit']) assert.ok(rendered.includes(marker), marker);
+  assert.equal((rendered.match(/data-hot-cue=/g) || []).length, 8);
+  assert.match(rendered, /data-cue-time="0"/);
+});
+
+test('Hot Cues uses the marked Rekordbox ordering and compact two-column cue grid', () => {
+  const rendered = renderWorkspace('hot-cues-grid').html;
+  const css = fixture('studio.css');
+  assert.ok(rendered.indexOf('data-warp-map="shared"') < rendered.indexOf('class="deck-identity"'));
+  assert.ok(rendered.indexOf('class="deck-identity"') < rendered.indexOf('data-cue-overview'));
+  assert.ok(rendered.indexOf('data-cue-overview') < rendered.indexOf('data-cue-phrases'));
+  assert.equal((rendered.match(/data-cue-color=/g) || []).length, 16);
+  assert.match(css, /\.deck-cue-table\s*\{[^}]*grid-template-rows:\s*repeat\(4,/);
+  assert.match(css, /\.deck-palette\s*\{[^}]*grid-template-columns:\s*repeat\(4,/);
+});
+
+test('Cue Edit stretches its eight entries to the adjacent editor without affecting Grid Edit', () => {
+  const css = fixture('studio.css');
+  const rule = css.match(/\.cue-deck \.deck-cue-table\s*\{([^}]*)\}/)?.[1] || '';
+  assert.match(rule, /align-self:\s*stretch/);
+  assert.match(rule, /grid-template-rows:\s*repeat\(4,\s*minmax\(2rem,\s*1fr\)\)/);
+  assert.match(css, /\.cue-deck \.deck-cue-row\s*\{[^}]*min-height:\s*2rem/);
+  assert.match(css, /\.cue-deck \.deck-cue-row\s*\{[^}]*font:\s*\.78rem/);
+  assert.match(css, /\.cue-deck \.deck-cue-row span:nth-child\(2\)\s*\{[^}]*text-overflow:\s*ellipsis/);
+});
+
+test('Grid Edit shifts the shared synthetic map in milliseconds with bounded undo, redo and lock', () => {
+  const points = [9, 30, 57, 81];
+  const offsets = [0, 0, 0, 0];
+  const editor = model.warp.createGridEditor(points, offsets, 228);
+  const original = plain(model.warp.gridPositions(points, offsets));
+  assert.equal(editor.shift(3), true);
+  const shifted = plain(model.warp.gridPositions(points, offsets));
+  shifted.forEach((point, i) => assert.ok(Math.abs(point - original[i] - 0.003 / 228 * 100) < 1e-10));
+  assert.equal(editor.undo(), true);
+  assert.deepEqual(plain(offsets), [0, 0, 0, 0]);
+  assert.equal(editor.redo(), true);
+  editor.locked = true;
+  assert.equal(editor.shift(-1), false);
+  assert.equal(editor.undo(), false);
+  editor.locked = false;
+  assert.equal(editor.undo(), true);
+  offsets[1] = 2; // An independent Warp edit invalidates Grid Edit history.
+  assert.equal(editor.redo(), false);
+  assert.equal(offsets[1], 2);
+  assert.equal(editor.shift(-100000), false);
+});
+
+test('Hot Cues prioritizes the waveform without removing accessible orientation or layout feedback', () => {
+  const rendered = renderWorkspace('hot-cues-grid').html;
+  assert.doesNotMatch(rendered, /class="page-head"|class="layout-toolbar"/);
+  assert.match(rendered, /<h1[^>]*class="visually-hidden"[^>]*>Edición de Hot Cues \/ cuadrícula<\/h1>/);
+  assert.match(rendered, /id="layout-status"[^>]*role="status"/);
+  for (const route of ['warp', 'tags']) {
+    const other = renderWorkspace(route).html;
+    assert.match(other, /class="page-head"/);
+    assert.match(other, /class="layout-toolbar"/);
+    assert.match(other, /id="save-layout"/);
+    assert.match(other, /id="reset-layout"/);
+  }
+  assert.match(fixture('studio.css'), /\[data-editor-step="hot-cues-grid"\] \.cue-deck \.deck-wave\.grid-wave\s*\{[^}]*calc\(clamp\(9rem, 22vh, 14rem\) \+ 7\.2rem\)/);
+});
+
+test('Grid Edit exposes reference shift, undo, redo and lock controls', () => {
+  const rendered = renderWorkspace('hot-cues-grid').html;
+  for (const value of ['-3', '-1', '1', '3']) assert.ok(rendered.includes(`data-grid-shift="${value}"`));
+  for (const id of ['grid-undo', 'grid-redo', 'grid-lock']) assert.ok(rendered.includes(`id="${id}"`));
+});
+
+test('single reference deck exposes a compact Grid Edit matrix and switchable Cue Edit', () => {
+  const rendered = renderWorkspace('hot-cues-grid').html;
+  assert.equal((rendered.match(/data-warp-map="shared"/g) || []).length, 1);
+  assert.equal((rendered.match(/class="deck-identity"/g) || []).length, 1);
+  assert.match(rendered, /class="grid-edit-matrix"/);
+  assert.match(rendered, /data-deck-mode="cues"[^>]*>CUE EDIT/);
+  assert.match(rendered, /data-deck-mode="grid"[^>]*>GRID EDIT/);
+  assert.match(rendered, /data-grid-placeholder[^>]*disabled/);
+  assert.doesNotMatch(rendered, /class="(?:library-table|file-browser)"/);
+});
+
+test('synthetic phrase editor cuts the selected segment, changes type and clears only its label', () => {
+  const editor = model.phrases.createEditor(100, [{ start: 0, type: 'INTRO' }, { start: 50, type: 'CHORUS' }]);
+  assert.equal(editor.cut(), true);
+  assert.deepEqual(plain(editor.segments), [{ start: 0, type: 'INTRO' }, { start: 25, type: 'INTRO' }, { start: 50, type: 'CHORUS' }]);
+  assert.equal(editor.selected, 1);
+  assert.equal(editor.setType('BRIDGE'), true);
+  assert.equal(editor.segments[1].type, 'BRIDGE');
+  assert.equal(editor.setType('UNKNOWN'), false);
+  assert.equal(editor.clear(), true);
+  assert.equal(editor.segments[1].type, null);
+  assert.equal(editor.clear(), false);
+  assert.equal(editor.select(99), false);
+  assert.equal(editor.segments[2].type, 'CHORUS');
+});
+
+test('Grid Edit presents synthetic Phrase Edit controls and selectable phrases', () => {
+  const rendered = renderWorkspace('hot-cues-grid').html;
+  for (const marker of ['data-phrase-cut', 'data-phrase-clear', 'data-phrase-type', 'data-phrase-select', 'data-phrase-status']) assert.ok(rendered.includes(marker), marker);
+  assert.match(rendered, /PHRASE EDIT/);
+  assert.match(rendered, /demostración/i);
+});
+
+test('Rekordbox deck colors downbeats red and the next three beats white', () => {
+  const rendered = renderWorkspace('hot-cues-grid').html;
+  const grid = rendered.match(/<div id="deck-grid-lines"[^>]*>(.*?)<\/div>/s)?.[1];
+  assert.ok(grid, 'Expected the shared Warp grid on the enlarged waveform');
+  const lines = [...grid.matchAll(/<i class="deck-beat\s*([^\"]*)" style="--x:([^%]+)%"><\/i>/g)];
+  assert.ok(lines.length >= 9);
+  lines.forEach((line, index) => assert.equal(line[1].includes('major'), index % 4 === 0, `Beat ${index + 1}`));
+  const styles = fixture('studio.css');
+  assert.match(styles, /\.deck-beat\s*\{[^}]*border-left:\s*1px solid #fff(?:fff)?\s*;/i);
+  assert.match(styles, /\.deck-beat\.major\s*\{[^}]*border-color:\s*#(?:f00|ff0000)\s*;/i);
+});
+
+test('Restoration contains no extra panels beneath the RX workbench', () => {
+  const html = renderWorkspace('restoration').html;
+  for (const id of ['repair-map', 'sample-pencil', 'event-notes']) {
+    assert.ok(!html.includes(`data-panel-id="${id}"`), `Unexpected extra panel ${id}`);
+  }
+  for (const marker of ['rx-tool-strip', 'rx-bottom', 'rx-history', 'rx-module-list']) {
+    assert.ok(html.includes(`class="${marker}`), `Missing workbench component ${marker}`);
+  }
+});
+
+test('Restoration provides an evidenced, clearly synthetic RX workbench', () => {
+  const rendered = renderWorkspace('restoration').html;
+  for (const text of ['Repair', 'Utility', 'Measurements', 'Spectral De-noise', 'Wow & Flutter', 'Channel Azimuth', 'Waveform Statistics', 'De-click', 'Mouth De-click', 'Historial', 'Espectrograma', 'Selección', 'sin audio']) {
+    assert.ok(rendered.includes(text), `Missing workbench element ${text}`);
+  }
+  for (const attr of ['data-rx-module=', 'data-rx-preview', 'data-rx-render', 'data-rx-history', 'data-rx-selection']) assert.ok(rendered.includes(attr), `Missing ${attr}`);
+  assert.match(rendered, /RX 11/);
+  assert.match(rendered, /no verificad/i);
+});
+
+test('Restoration module opens an accessible floating dialog and restores focus on close', () => {
+  const view = renderWorkspace('restoration');
+  assert.match(view.html, /<dialog[^>]*data-rx-dialog[^>]*aria-labelledby="rx-dialog-title"/);
+  assert.match(view.html, /data-rx-dialog-close/);
+  const root = view.node('.rx-workbench');
+  const dialog = view.node('[data-rx-dialog]');
+  let focused = false;
+  const module = { dataset: { rxModule: 'Interpolate' }, focus() { focused = true; } };
+  root.fire('click', { target: { closest: query => query === '[data-rx-module]' ? module : null } });
+  assert.equal(dialog.open, true);
+  assert.match(view.node('[data-rx-dialog-controls]').innerHTML, /Quality \(samples\)/);
+  root.fire('click', { target: { closest: query => query === '[data-rx-dialog-close]' ? {} : null } });
+  assert.equal(dialog.open, false);
+  assert.equal(focused, true);
+  const unverified = { dataset: { rxModule: 'Module Chain' }, focus() { focused = true; } };
+  root.fire('click', { target: { closest: query => query === '[data-rx-module]' ? unverified : null } });
+  assert.match(view.node('[data-rx-dialog-controls]').innerHTML, /Controles específicos no verificados/);
+  focused = false;
+  dialog.fire('cancel', { preventDefault() {} });
+  assert.equal(dialog.open, false);
+  assert.equal(focused, true);
+});
+
+test('RX observed De-click and De-crackle panels expose their captured controls', () => {
+  const view = renderWorkspace('restoration');
+  const root = view.node('.rx-workbench');
+  for (const [name, labels] of [
+    ['De-click', ['Algorithm', 'Multi-band (random clicks)', 'Sensitivity', '0.7', 'Frequency skew', 'Click widening [ms]', 'Output clicks only']],
+    ['De-crackle', ['Quality', 'High', 'Strength', '5.0', 'Amplitude skew', 'Output crackle only']],
+  ]) {
+    root.fire('click', { target: { closest: query => query === '[data-rx-module]' ? { dataset: { rxModule: name }, focus() {} } : null } });
+    const html = view.node('[data-rx-dialog-controls]').innerHTML;
+    for (const label of labels) assert.ok(html.includes(label), `${name}: ${label}`);
+    assert.match(html, /disabled/);
+  }
+});
+
+test('Restoration module, preview and simulated render update visible state', () => {
+  const view = renderWorkspace('restoration');
+  const root = view.node('.rx-workbench');
+  const target = (selector, props = {}) => ({ closest: (query) => query === selector ? { dataset: props } : null });
+  root.fire('click', { target: target('[data-rx-module]', { rxModule: 'Interpolate' }) });
+  assert.match(view.node('[data-rx-controls]').innerHTML, /Quality \(samples\)/);
+  root.fire('click', { target: target('[data-rx-preview]') });
+  assert.equal(view.node('[data-rx-preview]').attributes['aria-pressed'], 'true');
+  assert.match(view.node('[data-rx-status]').textContent, /sin audio/);
+  root.fire('click', { target: target('[data-rx-render]') });
+  assert.match(view.node('[data-rx-status]').textContent, /renderizado simulado/);
+  view.go('warp');
+  assert.match(view.go('restoration'), /Interpolate · renderizado simulado/);
+});
+
+test('Restoration prioritizes the workbench with accessible orientation and layout feedback', () => {
+  const rendered = renderWorkspace('restoration').html;
+  assert.doesNotMatch(rendered, /class="page-head"|class="layout-toolbar"/);
+  assert.match(rendered, /<h1 id="restoration" tabindex="-1" class="visually-hidden">Restauración<\/h1>/);
+  assert.match(rendered, /id="layout-status"[^>]*role="status"[^>]*aria-live="polite"/);
+});
+
+test('Restoration workbench starts full width', () => {
+  const rendered = renderWorkspace('restoration').html;
+  assert.match(rendered, /class="panel rx-workbench"[^>]*data-default-span="12"/);
+  assert.match(rendered, /class="rx-head panel-head"/);
+  assert.match(fixture('app.js'), /span:\s*Number\(item\.dataset\.defaultSpan\)\s*\|\|/,
+    'Panel layout defaults must honor the workbench width before persisted user preferences');
+});
+
+test('Restoration follows the marked RX editor hierarchy', () => {
+  const html = renderWorkspace('restoration').html;
+  for (const marker of ['rx-overview', 'rx-spectrogram', 'rx-time-ruler', 'rx-tool-strip', 'rx-bottom', 'rx-meters', 'rx-sidebar', 'rx-history']) {
+    assert.ok(html.includes(`class="${marker}`), `Missing ${marker}`);
+  }
+  assert.match(html, /rx-overview[\s\S]*rx-spectrogram[\s\S]*rx-time-ruler[\s\S]*rx-tool-strip[\s\S]*rx-bottom[\s\S]*rx-sidebar[\s\S]*rx-history/);
+  assert.match(html, /aria-label="Espectrograma estéreo sintético"/);
+  assert.match(html, /rx-frequency[\s\S]*20 kHz/);
+  assert.match(fixture('studio.css'), /\.rx-module-list\s*\{[^}]*grid-template-columns:\s*1fr\s*;/);
+});
+
+test('RX footer exposes the observed toolbar, transport, meters and selection readouts', () => {
+  const html = renderWorkspace('restoration').html;
+  for (const label of ['Instant process', 'De-click', 'h:m:s.ms', 'Start', 'End', 'Length', 'Low', 'High', 'Range', 'Cursor', 'Sel', 'View', '44100 Hz']) {
+    assert.ok(html.includes(label), `Missing observed RX label ${label}`);
+  }
+  for (const marker of ['rx-tool-zoom', 'rx-tool-selection', 'rx-tool-process', 'rx-transport-buttons', 'rx-selection-table']) {
+    assert.ok(html.includes(marker), `Missing observed RX group ${marker}`);
+  }
+  const styles = fixture('studio.css');
+  assert.match(styles, /\.rx-spectrogram\s*\{[^}]*height:\s*clamp\([^;]*100vh/);
+});
+
+test('Restoration reclaims removed-panel space without changing the narrow layout', () => {
+  const styles = fixture('studio.css');
+  assert.match(styles, /@media\s*\(min-width:\s*851px\)\s*\{\s*\[data-editor-step="restoration"\]\s+\.rx-spectrogram\s*\{\s*height:\s*clamp\(7rem,\s*calc\(100vh\s*-\s*25\.5rem\),\s*38rem\);\s*\}\s*\}/,
+    'Desktop Restoration should allocate reclaimed vertical space to the spectrogram only');
+});
+
+test('RX spectral panels present observed controls without enabling audio processing', () => {
+  const view = renderWorkspace('restoration');
+  const root = view.node('.rx-workbench');
+  const open = name => root.fire('click', { target: { closest: query => query === '[data-rx-module]' ? { dataset: { rxModule: name }, focus() {} } : null } });
+  open('Spectral De-noise');
+  let html = view.node('[data-rx-dialog-controls]').innerHTML;
+  for (const label of ['Learn', 'Adaptive mode', 'Noise profile', 'Residual noise', 'Threshold', '-3.4', 'Reduction', '8.1', 'Artifact control', 'Reduction curve', 'Output noise only']) assert.ok(html.includes(label), label);
+  assert.match(html, /disabled/);
+  open('Spectral Repair');
+  html = view.node('[data-rx-dialog-controls]').innerHTML;
+  for (const label of ['Attenuate', 'Replace', 'Pattern', 'Partials + Noise', 'Bands', '512', 'Multi-resolution', 'Surrounding region length', 'Before/after weighting', 'Harmonic sensitivity', 'Test harmonic sensitivity']) assert.ok(html.includes(label), label);
+  assert.match(html, /disabled/);
+  root.fire('click', { target: { closest: query => query === '[data-rx-repair-mode]' ? { dataset: { rxRepairMode: 'Pattern' } } : null } });
+  assert.match(view.node('[data-rx-dialog-controls]').innerHTML, /Pattern search range/);
+  for (const [mode, labels] of [['Attenuate', ['Strength', 'Direction of interpolation', '128']], ['Replace', ['Before/after weighting', '512']], ['Partials + Noise', ['Harmonic sensitivity', 'Test harmonic sensitivity']]]) {
+    root.fire('click', { target: { closest: query => query === '[data-rx-repair-mode]' ? { dataset: { rxRepairMode: mode } } : null } });
+    html = view.node('[data-rx-dialog-controls]').innerHTML;
+    for (const label of labels) assert.ok(html.includes(label), `${mode}: ${label}`);
+    assert.ok(html.includes(`data-rx-repair-mode="${mode}" aria-pressed="true"`));
+  }
+});
+
+test('RX newly observed panels show captured controls as non-processing illustrations', () => {
+  const view = renderWorkspace('restoration');
+  const root = view.node('.rx-workbench');
+  for (const [name, labels] of [
+    ['Spectral Recovery', ['Learn', 'Spectral patching', 'Low frequency gain', 'High frequency gain', '21.5332', '7622.754']],
+    ['Voice De-noise', ['Learn', 'Threshold [dB]', '-4.5', 'Reduction [dB]', '0.8', 'Adaptive mode', 'Optimize for:', 'Dialogue', 'Music', 'Surgical', 'Gentle']],
+    ['Wow & Flutter', ['Wow rate:', 'Fast', 'Medium', 'Slow', 'Sensitivity', '5', 'Center global pitch to', '440', 'Display wow']],
+    ['Channel Azimuth', ['Delay', 'Left', 'Right', 'samples', 'L [dB]', 'R [dB]', 'Adaptive azimuth alignment', 'Adaptive matching', 'Learn']],
+  ]) {
+    root.fire('click', { target: { closest: query => query === '[data-rx-module]' ? { dataset: { rxModule: name }, focus() {} } : null } });
+    const html = view.node('[data-rx-dialog-controls]').innerHTML;
+    for (const label of labels) assert.ok(html.includes(label), `${name}: ${label}`);
+    assert.match(html, /disabled/);
+    assert.match(html, /sin audio/);
+  }
+});
+
+
+test('RX priority panels reflect observed empty-session controls without audio', () => {
+  const view = renderWorkspace('restoration');
+  const root = view.node('.rx-workbench');
+  for (const [name, labels] of [
+    ['De-clip', ['Threshold [dB]', '-0.1', 'Quality', 'High', 'Makeup gain [dB]', '-1.0', 'Post-limiter', 'Suggest']],
+    ['De-esser', ['Algorithm', 'Classic', 'Spectral', 'Threshold [dB]', '-6.0', 'Cutoff freq [Hz]', '2500', 'Fast', 'Slow', 'Spectral shaping [%]', 'Spectral tilt', 'Absolute', 'Output ess only']],
+    ['De-hum', ['Adaptive mode', 'Filter type:', 'Dynamic', 'Static', 'Sensitivity', '6.5', 'Bands', '230', 'Filter Q', '1000', '650']],
+    ['De-reverb', ['Input', 'Output', 'Boost / reduction', 'Reduction', '7.4', 'Reverb Profile', 'Low-mid', 'High-mid', 'Tail length [s]', 'Artifact smoothing', 'Enhance dry signal', 'Output reverb only']],
+    ['Dither', ['New bit depth', '24', 'Noise shaping', 'None', 'Dither amount', 'Normal', 'Auto-blanking', 'When quantized', 'Limit noise peaks', 'Suppress harmonics', 'White TPDF dither', 'iZotope MBIT+']],
+  ]) {
+    root.fire('click', { target: { closest: query => query === '[data-rx-module]' ? { dataset: { rxModule: name }, focus() {} } : null } });
+    const html = view.node('[data-rx-dialog-controls]').innerHTML;
+    for (const label of labels) assert.ok(html.includes(label), `${name}: ${label}`);
+    assert.match(html, /sin audio/);
+    assert.match(html, /disabled/);
+  }
+});
+
+test('RX five additional observed panels show captured controls without processing', () => {
+  const view = renderWorkspace('restoration');
+  const root = view.node('.rx-workbench');
+  for (const [name, labels] of [
+    ['De-plosive', ['Sensitivity', '7.0', 'Strength', '3.5', 'Frequency limit [Hz]', '120']],
+    ['De-rustle', ['Reduction strength', '1.1', 'Ambience preservation [%]', '90', 'Separation algorithm', 'Advanced joint-channel']],
+    ['De-wind', ['Reduction', '3.0', 'Crossover frequency [Hz]', '1000', 'Fundamental recovery', 'Artifact smoothing', '5.0']],
+    ['Deconstruct', ['Tonal gain [dB]', 'Noisy gain [dB]', 'Transient gain [dB]', 'Tonal/noisy balance', 'Artifact smoothing', 'Separate transients']],
+    ['Dialogue Isolate', ['Voice', 'Reverb', 'Noise', '0.0 dB', 'Sensitivity', '5.0', 'Quality', 'Best / Offline', 'Expand']],
+  ]) {
+    root.fire('click', { target: { closest: query => query === '[data-rx-module]' ? { dataset: { rxModule: name }, focus() {} } : null } });
+    const html = view.node('[data-rx-dialog-controls]').innerHTML;
+    for (const label of labels) assert.ok(html.includes(label), `${name}: ${label}`);
+    assert.match(html, /sin audio/);
+    assert.match(html, /disabled/);
+  }
+});
+
+
+test('RX newly observed panels and Dialogue Isolate crossover expansion', () => {
+  const view = renderWorkspace('restoration');
+  const root = view.node('.rx-workbench');
+  const open = name => root.fire('click', { target: { closest: q => q === '[data-rx-module]' ? { dataset: { rxModule: name }, focus() {} } : null } });
+  for (const [name, labels] of [
+    ['Dialogue Contour', ['In editor, select dialogue to be edited.', 'Pitch', 'Formant', 'Variation', 'Curve smoothing', 'Formant scaling']],
+    ['Guitar De-noise', ['Amp', 'Squeak', 'Pick', 'Amp noise profile not learned', 'Resolution', 'Duration', 'Short', 'Long', 'Attack']],
+  ]) {
+    open(name);
+    const html = view.node('[data-rx-dialog-controls]').innerHTML;
+    for (const label of labels) assert.ok(html.includes(label), `${name}: ${label}`);
+    assert.match(html, /sin audio/);
+  }
+  open('Dialogue Isolate');
+  assert.match(view.node('[data-rx-dialog-controls]').innerHTML, /data-rx-dialogue-expand[^>]*aria-expanded="false"/);
+  root.fire('click', {target: {closest: q => q === '[data-rx-dialogue-expand]' ? {} : null}});
+  let html = view.node('[data-rx-dialog-controls]').innerHTML;
+  for (const label of ['Low', 'Low Mid', 'High Mid', 'High', '300', '2500', '8000']) assert.ok(html.includes(label), label);
+  assert.match(html, /aria-expanded="true"/);
+  root.fire('click', {target: {closest: q => q === '[data-rx-dialogue-expand]' ? {} : null}});
+  html = view.node('[data-rx-dialog-controls]').innerHTML;
+  assert.match(html, /aria-expanded="false"/);
+  assert.doesNotMatch(html, /Crossover 1/);
+});
+
+test('RX Music Rebalance and Ambience Match reproduce observed empty-session panels safely', () => {
+  const view = renderWorkspace('restoration');
+  const root = view.node('.rx-workbench');
+  const open = name => root.fire('click', { target: { closest: q => q === '[data-rx-module]' ? { dataset: { rxModule: name }, focus() {} } : null } });
+  for (const [name, labels] of [
+    ['Music Rebalance', ['Vocal', 'Bass', 'Drums', 'Other', '-2.0 dB', 'Sensitivity', 'Quality', 'Best', 'Stem split']],
+    ['Ambience Match', ['Learn', 'Ambience threshold [dB]', '-12', 'Ambience type:', 'Static', 'Complex', 'Movement', '10.0', 'Randomness', 'Gain [dB]', 'Output ambience only', "Click the Learn button to capture the selected audio&#39;s ambience"]],
+  ]) {
+    open(name);
+    const html = view.node('[data-rx-dialog-controls]').innerHTML;
+    for (const label of labels) assert.ok(html.includes(label), `${name}: ${label}`);
+    assert.match(html, /sin audio/);
+    assert.doesNotMatch(html, /<button(?![^>]*disabled)/);
+    assert.doesNotMatch(html, /<input(?![^>]*disabled)/);
+    assert.doesNotMatch(html, /<select(?![^>]*disabled)/);
+  }
+});
+
+test('RX four observed repair panels reproduce empty-session controls safely', () => {
+  const view = renderWorkspace('restoration');
+  const root = view.node('.rx-workbench');
+  for (const [name, labels] of [
+    ['Breath Control', ['Gain', 'Target', 'Target level [dBFS]', '-30.0', 'Sensitivity', '60.0', 'Output breaths only']],
+    ['Center Extract', ['Keep center', 'Keep sides', 'Algorithm', 'Reduction strength', '1.0', 'Artifact smoothing', '5.0', 'Dry mix [%]']],
+    ['De-bleed', ['Select bleed source track:', 'Active track:', 'Bleed profile:', 'Learn', 'Track bleed relationship has not been learned', 'Reduction strength', 'Artifact smoothing']],
+    ['Mouth De-click', ['Sensitivity', '3.0', 'Frequency skew', '0.8', 'LF', 'HF', 'Click widening [ms]', '5.0', 'Output clicks only']],
+  ]) {
+    root.fire('click', { target: { closest: q => q === '[data-rx-module]' ? { dataset: { rxModule: name }, focus() {} } : null } });
+    const html = view.node('[data-rx-dialog-controls]').innerHTML;
+    for (const label of labels) assert.ok(html.includes(label), `${name}: ${label}`);
+    assert.match(html, /sin audio/);
+    assert.doesNotMatch(html, /<button(?![^>]*disabled)/);
+    assert.doesNotMatch(html, /<input(?![^>]*disabled)/);
+    assert.doesNotMatch(html, /<select(?![^>]*disabled)/);
+  }
+});
+
+test('RX Interpolate, Gain and Normalize show observed safe single-slider panels', () => {
+  const view = renderWorkspace('restoration');
+  const root = view.node('.rx-workbench');
+  for (const [name, label, value, preview] of [
+    ['Interpolate', 'Quality', '200', false],
+    ['Gain', 'Gain [dB]', '0.20', true],
+    ['Normalize', 'Target peak level [dBFS]', '-0.01', false],
+  ]) {
+    root.fire('click', { target: { closest: q => q === '[data-rx-module]' ? { dataset: { rxModule: name }, focus() {} } : null } });
+    const html = view.node('[data-rx-dialog-controls]').innerHTML;
+    for (const expected of [label, value, 'Compare', 'Render', 'sin audio']) assert.ok(html.includes(expected), `${name}: ${expected}`);
+    assert.equal(html.includes('>Preview<'), preview, `${name}: preview`);
+    assert.doesNotMatch(html, /<button(?![^>]*disabled)/);
+    assert.doesNotMatch(html, /<input(?![^>]*disabled)/);
+  }
+});
+
+test('RX Fade, Resample and Phase show observed empty-session controls safely', () => {
+  const view = renderWorkspace('restoration');
+  const root = view.node('.rx-workbench');
+  for (const [name, labels] of [
+    ['Fade', ['Fade in', 'Fade out', 'Log', 'Linear', 'Cosine', 'Equal Pwr', 'Compare', 'Render']],
+    ['Resample', ['New sampling rate', '48000', 'Change tag only', 'Filter steepness', '32.0', 'Cutoff shift', '0.96', 'Pre-ringing', '1.00', 'Post-limiter', '&quot;Ideal&quot; filter', 'iZotope SRC', 'Aliasing', 'Render']],
+    ['Channel Phase', ['Suggest', 'Adaptive phase rotation', 'Left rotation [°]', 'Right rotation [°]', '+90', 'Preview', 'Bypass', 'Compare', 'Render']],
+  ]) {
+    root.fire('click', { target: { closest: q => q === '[data-rx-module]' ? { dataset: { rxModule: name }, focus() {} } : null } });
+    const html = view.node('[data-rx-dialog-controls]').innerHTML;
+    for (const label of labels) assert.ok(html.includes(label), `${name}: ${label}`);
+    assert.match(html, /sin audio/);
+    assert.doesNotMatch(html, /<button(?![^>]*disabled)/);
+    assert.doesNotMatch(html, /<input(?![^>]*disabled)/);
+    assert.doesNotMatch(html, /<select(?![^>]*disabled)/);
+  }
+});
+
+test('RX Leveler and Loudness Optimize show observed empty-session controls safely', () => {
+  const view = renderWorkspace('restoration');
+  const root = view.node('.rx-workbench');
+  for (const [name, labels] of [
+    ['Leveler', ['Total RMS', 'Max RMS', 'Min RMS', 'Optimize for:', 'Dialogue', 'Music', 'Target level', '-28.0', 'Responsiveness', '2.0', 'Preserve dynamics', '50', 'Ess reduction [dB]', '5.2', 'Breath control [dB]', '-16.0', 'Compare', 'Set Clip Gain']],
+    ['Loudness Optimize', ['Measured', 'Integrated LUFS', 'Boost [dB]', '0.0', 'Threshold [dBFS]', '-8.3', 'Ratio', '4.0:1', 'Speed [ms]', '120', 'Learn', 'Preview', 'Bypass', 'Compare', 'Render']],
+  ]) {
+    root.fire('click', { target: { closest: q => q === '[data-rx-module]' ? { dataset: { rxModule: name }, focus() {} } : null } });
+    const html = view.node('[data-rx-dialog-controls]').innerHTML;
+    for (const label of labels) assert.ok(html.includes(label), `${name}: ${label}`);
+    assert.match(html, /sin audio/);
+    assert.doesNotMatch(html, /<button(?![^>]*disabled)/);
+    assert.doesNotMatch(html, /<input(?![^>]*disabled)/);
+    assert.doesNotMatch(html, /<select(?![^>]*disabled)/);
+  }
+});
+
+test('RX Mixing and Loudness Control show observed empty-session controls safely', () => {
+  const view = renderWorkspace('restoration');
+  const root = view.node('.rx-workbench');
+  for (const [name, labels] of [
+    ['Channel Mix', ['Left output mix', 'Right output mix', 'L [%]', 'R [%]', '-9', '100', 'Preview', 'Bypass', 'Compare', 'Render']],
+    ['Loudness', ['Target', 'True peak [dBTP]', '0.0', 'Integrated [LKFS]', '-8.2', 'Short-term [LKFS]', '-18.0', 'Tolerance [LU]', '2.0', 'Program loudness gate', 'Measurement', 'Momentary', 'LRA', 'Compare', 'Render']],
+  ]) {
+    root.fire('click', { target: { closest: q => q === '[data-rx-module]' ? { dataset: { rxModule: name }, focus() {} } : null } });
+    const html = view.node('[data-rx-dialog-controls]').innerHTML;
+    for (const label of labels) assert.ok(html.includes(label), `${name}: ${label}`);
+    assert.match(html, /sin audio/);
+    assert.doesNotMatch(html, /<button(?![^>]*disabled)/);
+    assert.doesNotMatch(html, /<input(?![^>]*disabled)/);
+    assert.doesNotMatch(html, /<select(?![^>]*disabled)/);
+  }
+});
+
+test('RX Signal Generator and Time & Pitch show observed empty-session controls safely', () => {
+  const view = renderWorkspace('restoration');
+  const root = view.node('.rx-workbench');
+  for (const [name, labels] of [
+    ['Signal Generator', ['Silence', 'Tones', 'Noise', 'DC offset [%]', 'Pasting mode:', 'Replace', 'Insert', 'Mix', 'Modulate', 'Duration [s]:', '5.0', 'Preview', 'Bypass', 'Compare', 'Render']],
+    ['Time & Pitch', ['Stretch ratio [%]', '99.9', 'From BPM', '134.87', 'To BPM', '135.00', 'Pitch shift [semitones]', '0.0', 'Algorithm', 'Radius (best quality)', 'Advanced settings', 'Compare', 'Render']],
+  ]) {
+    root.fire('click', { target: { closest: q => q === '[data-rx-module]' ? { dataset: { rxModule: name }, focus() {} } : null } });
+    const html = view.node('[data-rx-dialog-controls]').innerHTML;
+    for (const label of labels) assert.ok(html.includes(label), `${name}: ${label}`);
+    assert.match(html, /sin audio/);
+    assert.doesNotMatch(html, /<button(?![^>]*disabled)/);
+    assert.doesNotMatch(html, /<input(?![^>]*disabled)/);
+    assert.doesNotMatch(html, /<select(?![^>]*disabled)/);
+  }
+});
+
+test('RX EQ and variable utilities show observed empty-session controls safely', () => {
+  const view = renderWorkspace('restoration');
+  const root = view.node('.rx-workbench');
+  for (const [name, labels] of [
+    ['EQ', ['Analog', 'Digital', 'Frequency precision', '12 Hz', 'Band 1', 'Band 6', 'Low Shelf', 'Bell', 'High Shelf', '101 Hz', '0.2 dB', '1.4', 'Preview', 'Render']],
+    ['EQ Match', ['Learn', 'Amount [%]', '100', 'Compare', 'Render']],
+    ['Streaming Preview', ['Playback loudness', '-14 LUFS', 'Codec', 'OGG', 'Quality', '96 kbps', 'Apply positive gain', 'Compare', 'Render']],
+    ['Pitch Contour/Variable Pitch', ['In editor, select audio to be edited.', 'Curve smoothing', '0.0', 'Reset curve', 'Preserve time', 'Pitch coherence', 'Transient sensitivity', 'Compare', 'Render']],
+    ['Variable Time', ['In editor, select audio to be edited.', 'Curve smoothing', '2.8', 'Reset curve', 'Pitch coherence', 'Transient sensitivity', 'Compare', 'Render']],
+  ]) {
+    root.fire('click', { target: { closest: q => q === '[data-rx-module]' ? { dataset: { rxModule: name }, focus() {} } : null } });
+    const html = view.node('[data-rx-dialog-controls]').innerHTML;
+    for (const label of labels) assert.ok(html.includes(label), `${name}: ${label}`);
+    assert.match(html, /sin audio/);
+    assert.doesNotMatch(html, /<button(?![^>]*disabled)/);
+    assert.doesNotMatch(html, /<input(?![^>]*disabled)/);
+    assert.doesNotMatch(html, /<select(?![^>]*disabled)/);
+  }
+});
+
+test('RX measurements reproduce observed empty-session windows without processing', () => {
+  const view = renderWorkspace('restoration');
+  const root = view.node('.rx-workbench');
+  for (const [name, labels] of [
+    ['Markers and Regions', ['Search', 'Name', 'Start', 'End', 'Length', 'Comment', 'Add', 'Remove selected', 'Export Marker File', 'Import Marker File']],
+    ['Spectrum Analyzer', ['Start', 'End', '00:00:00.000', '50', '100', '1k', '10k', 'Hz', 'dB']],
+    ['Waveform Statistics', ['Mono', 'True peak level', 'Sample peak level', 'Max. RMS level', 'Min. RMS level', 'Total RMS level', 'Possibly clipped samples', 'DC offset', 'Max. momentary loudness', 'Max. short-term loudness', 'Integrated loudness', 'Loudness range (LRA)', 'Make a selection to compute statistics']],
+  ]) {
+    root.fire('click', { target: { closest: q => q === '[data-rx-module]' ? { dataset: { rxModule: name }, focus() {} } : null } });
+    const html = view.node('[data-rx-dialog-controls]').innerHTML;
+    for (const label of labels) assert.ok(html.includes(label), `${name}: ${label}`);
+    assert.match(html, /sin audio/);
+    assert.doesNotMatch(html, /<button(?![^>]*disabled)/);
+    assert.doesNotMatch(html, /<input(?![^>]*disabled)/);
+  }
+});
+
+test('RX plug-in shows the observed AUFilter example without active processing controls', () => {
+  const view = renderWorkspace('restoration');
+  const root = view.node('.rx-workbench');
+  root.fire('click', { target: { closest: q => q === '[data-rx-module]' ? { dataset: { rxModule: 'Plug-in' }, focus() {} } : null } });
+  const html = view.node('[data-rx-dialog-controls]').innerHTML;
+  for (const label of ['Select plug-in', 'AUFilter', 'Filtro', '20 dB', '0 dB', '6 Hz', '21,8 k', 'finished loading', 'Preview', 'Bypass', 'Compare', 'Render']) assert.ok(html.includes(label), label);
+  assert.match(html, /sin audio/);
+  assert.match(html, /ejemplo/i);
+  assert.doesNotMatch(html, /<button(?![^>]*disabled)/);
+  assert.doesNotMatch(html, /<input(?![^>]*disabled)/);
+});
+
+test('RX Find Similar illustrates the synthetic-selection dialog without searching', () => {
+  const view = renderWorkspace('restoration');
+  const root = view.node('.rx-workbench');
+  root.fire('click', { target: { closest: q => q === '[data-rx-module]' ? { dataset: { rxModule: 'Find Similar' }, focus() {} } : null } });
+  const html = view.node('[data-rx-dialog-controls]').innerHTML;
+  for (const label of ['Similarity', '0,5', 'Find previous', 'Find next', 'Find all', 'Add Markers']) assert.ok(html.includes(label), label);
+  assert.match(html, /sintética/);
+  assert.doesNotMatch(html, /<button(?![^>]*disabled)/);
+  assert.doesNotMatch(html, /<input(?![^>]*disabled)/);
 });

@@ -1,62 +1,113 @@
 <!doctype html>
-<html lang="en">
+<html lang="es">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#10151e">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; base-uri 'none'; form-action 'none'">
   <title>Cross Music Editor</title>
   <link rel="stylesheet" href="studio.css">
   <script defer src="model.js"></script>
+  <script defer src="node_modules/react/umd/react.production.min.js"></script>
+  <script defer src="node_modules/react-dom/umd/react-dom.production.min.js"></script>
+  <script defer src="source-check.react.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
-  <a class="skip" href="#workspace">Skip to workspace</a>
+  <a class="skip" href="#workspace">Saltar al área de trabajo</a>
+  <div class="window-chrome" aria-label="Barra de título de la ventana de macOS">
+    <div class="window-controls" aria-hidden="true"><span></span><span></span><span></span></div>
+    <span class="window-title">Cross Music Editor — Comprobación de origen</span>
+    <span class="window-chrome-spacer" aria-hidden="true"></span>
+  </div>
   <header class="topbar">
     <div class="wordmark">
       <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
         <path d="M6 16h4l3-7 5 14 3-7h5"/>
         <path d="M16 4v2m0 20v2" class="logo-tick"/>
       </svg>
-      <div><strong>Cross Music Editor</strong><span>Collection &amp; editing</span></div>
+      <div><strong>Cross Music Editor</strong><span>Colección y edición</span></div>
     </div>
+    <div class="command-bar" aria-label="Centro de comandos"><span class="command-mark" aria-hidden="true">⌕</span><span>Cross Music Editor</span><kbd>⌘ K</kbd><b aria-hidden="true">/</b><strong>Comprobación de origen</strong></div>
     <div class="top-meta">
-      <span class="project-label">Local studio workbench</span>
-      <span class="demo-tag">Synthetic demo</span>
+      <span class="project-label">Espacio de trabajo local</span>
+      <span class="demo-tag">Demostración sintética</span>
     </div>
   </header>
-  <nav class="workspace-switcher" aria-label="Workspaces">
-    <ul>
-      <li><a href="#library" data-workspace aria-current="page"><span class="nav-icon" aria-hidden="true"></span>Library</a></li>
-      <li><a href="#dj-preparation" data-workspace><span class="nav-icon" aria-hidden="true"></span>DJ Preparation</a></li>
-      <li><a href="#restoration" data-workspace><span class="nav-icon" aria-hidden="true"></span>Restoration</a></li>
-      <li><a href="#warp" data-workspace><span class="nav-icon" aria-hidden="true"></span>Warp</a></li>
-      <li><a href="#sample-repair" data-workspace><span class="nav-icon" aria-hidden="true"></span>Sample Repair</a></li>
-      <li><a href="#analysis" data-workspace><span class="nav-icon" aria-hidden="true"></span>Analysis</a></li>
-    </ul>
-  </nav>
-  <div class="studio">
-    <main id="workspace" tabindex="-1">
-      <noscript>Enable JavaScript to try the local studio demo.</noscript>
-    </main>
+  <div class="ide-shell" data-inspector-side="right" data-inspector-visible="true">
+    <nav class="activity-bar" aria-label="Barra de actividades">
+      <button type="button" class="activity-button is-active" data-activity-action="sidebar" aria-label="Explorador" aria-pressed="true" title="Explorador">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h7l2 2h9v12H3zM3 10h18"/></svg>
+      </button>
+      <button type="button" class="activity-button is-active" data-activity-action="inspector" aria-label="Panel de inspección" aria-pressed="true" title="Panel de inspección">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M14 4v16M6 8h5M6 12h5M6 16h5"/></svg>
+      </button>
+      <button type="button" class="activity-button" data-activity-action="layout" aria-label="Controles de disposición del espacio de trabajo" aria-pressed="false" title="Controles de disposición del espacio de trabajo">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-5 2v4"/></svg>
+      </button>
+      <span class="activity-spacer"></span>
+      <span class="activity-mark" aria-hidden="true">CM</span>
+    </nav>
+    <aside class="explorer-sidebar" aria-label="Explorador">
+      <header class="sidebar-heading"><span>EXPLORADOR</span><button type="button" class="chrome-button" data-sidebar-collapse aria-expanded="true" aria-label="Contraer el explorador">‹</button></header>
+      <section class="open-editors" aria-labelledby="open-editors-heading">
+        <h2 id="open-editors-heading" class="tree-heading">⌄  EDITORES ABIERTOS</h2>
+        <div class="open-editor-row" aria-current="page"><i class="tree-file file-audio" aria-hidden="true"></i><span>Night Transit.wav</span><small>Comprobación de origen</small></div>
+        <div class="open-editor-row open-editor-muted"><i class="tree-file file-restore" aria-hidden="true"></i><span>Restauración</span></div>
+      </section>
+      <div class="tree-group">
+        <span class="tree-heading">⌄  BIBLIOTECA MUSICAL</span>
+        <div id="library-folder-list" class="library-folder-list" role="group" aria-label="Carpetas de la biblioteca de demostración">
+          <button type="button" class="library-folder is-selected" data-library-folder="all" aria-pressed="true"><span aria-hidden="true">▾</span> Música <small>05</small></button>
+          <button type="button" class="library-folder" data-library-folder="house" aria-pressed="false"><span aria-hidden="true">▸</span> House <small>02</small></button>
+          <button type="button" class="library-folder" data-library-folder="techno" aria-pressed="false"><span aria-hidden="true">▸</span> Techno <small>02</small></button>
+          <button type="button" class="library-folder" data-library-folder="breaks" aria-pressed="false"><span aria-hidden="true">▸</span> Breaks <small>01</small></button>
+        </div>
+      </div>
+      <div class="tree-group source-tree"><span class="tree-heading">⌄  CARPETA ACTUAL</span><strong id="library-folder-path" class="tree-root">Música</strong><div id="library-folder-files" aria-label="Archivos sintéticos de demostración en Música"><div class="tree-file-row"><i class="tree-file file-audio" aria-hidden="true"></i><span>Night Transit.wav</span></div><div class="tree-file-row tree-muted">Archivo de prueba sintético · solo lectura</div></div></div>
+      <p class="sidebar-footnote">Carpetas locales de demostración<br>Archivos sintéticos · solo lectura</p>
+    </aside>
+    <section class="editor-area" aria-label="Espacio de trabajo del editor">
+      <nav class="editor-tabs" aria-label="Pestañas del editor">
+        <ul>
+          <li><a href="#source-check" data-workspace aria-current="page"><span class="nav-icon" aria-hidden="true"></span>Comprobación de origen</a></li>
+          <li><a href="#restoration" data-workspace><span class="nav-icon" aria-hidden="true"></span>Restauración</a></li>
+          <li><a href="#warp" data-workspace><span class="nav-icon" aria-hidden="true"></span>Ajuste de tempo</a></li>
+          <li><a href="#hot-cues-grid" data-workspace><span class="nav-icon" aria-hidden="true"></span>Edición de Hot Cues / cuadrícula</a></li>
+          <li><a href="#tags" data-workspace><span class="nav-icon" aria-hidden="true"></span>Etiquetas</a></li>
+        </ul>
+      </nav>
+      <div class="editor-breadcrumbs"><span>Cross Music Editor</span><b aria-hidden="true">›</b><span id="breadcrumb-stage">Comprobación de origen</span><b aria-hidden="true">›</b><span id="breadcrumb-file">Night Transit.wav</span></div>
+      <div class="studio">
+        <main id="workspace" class="editor-canvas" tabindex="-1" aria-live="polite">
+          <noscript>Activa JavaScript para probar la demostración local del estudio.</noscript>
+        </main>
+      </div>
+    </section>
+    <aside id="inspector-panel" class="auxiliary-panel" aria-label="Panel de inspección">
+      <header class="inspector-heading"><span>INSPECTOR</span><div><button type="button" class="chrome-button" data-inspector-dock="left" aria-label="Mover el panel de inspección a la izquierda">⇤</button><button type="button" class="chrome-button" data-inspector-dock="right" aria-label="Mover el panel de inspección a la derecha">⇥</button><button type="button" class="chrome-button" data-inspector-collapse aria-expanded="true" aria-label="Contraer el panel de inspección">−</button><button type="button" class="chrome-button" data-inspector-hide aria-pressed="true" aria-label="Ocultar el panel de inspección">×</button></div></header>
+      <div class="inspector-content"><div class="inspector-caption">PASO ACTUAL</div><strong id="inspector-step">Comprobación de origen</strong><p id="inspector-description">Verificación del origen en modo de solo lectura</p><hr><div class="inspector-caption">PISTA SELECCIONADA</div><strong>Night Transit</strong><p>Mara Vale · Deep House</p><dl><div><dt>Tempo</dt><dd>128 BPM</dd></div><div><dt>Tonalidad</dt><dd>8A</dd></div><div><dt>Tipo de archivo</dt><dd>Demostración local</dd></div></dl><p class="inspector-note">Solo se muestran datos sintéticos. No se procesa audio.</p></div>
+      <div class="inspector-resize"><label for="inspector-size">Ancho del panel de inspección</label><input id="inspector-size" type="range" min="220" max="420" step="10" value="288"><output id="inspector-size-value">288 px</output></div>
+    </aside>
     <aside id="listening-desk" class="listening-desk" aria-labelledby="listening-title" tabindex="-1" hidden>
       <div class="listening-current">
-        <h2 id="listening-title">Now Playing</h2>
-        <p class="listening-disclaimer">Demo · no playback</p>
+        <h2 id="listening-title">Reproduciendo ahora</h2>
+        <p class="listening-disclaimer">Demostración · sin reproducción de audio</p>
         <div id="listening-track" class="listening-track"></div>
-        <a id="open-deck" class="control primary" href="#dj-preparation">Open in DJ Preparation</a>
+        <a id="open-deck" class="control primary" href="#dj-preparation">Abrir en Preparación de DJ</a>
       </div>
       <details id="queue-details" class="queue-details">
-        <summary><strong>Demo queue</strong><span id="queue-summary"></span></summary>
+        <summary><strong>Cola de demostración</strong><span id="queue-summary"></span></summary>
         <div id="demo-queue" class="demo-queue"></div>
       </details>
       <p id="listening-status" role="status" class="visually-hidden"></p>
     </aside>
   </div>
   <footer class="statusbar">
-    <span><i aria-hidden="true"></i> Offline prototype</span>
-    <span id="footer-context">Library</span>
-    <span class="footer-end">UI DEMO <b>·</b> NO AUDIO ENGINE</span>
+    <span><i aria-hidden="true"></i> Prototipo sin conexión</span>
+    <span id="footer-context">Biblioteca</span>
+    <span class="footer-end">DEMOSTRACIÓN DE INTERFAZ <b>·</b> SIN MOTOR DE AUDIO</span>
   </footer>
 </body>
 </html>

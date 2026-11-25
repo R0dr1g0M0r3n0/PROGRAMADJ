@@ -102,10 +102,100 @@
     return safe - origin;
   }
 
+  function gridPositions(points, offsets) {
+    const anchors = points.map((point, i) => point + offsets[i]);
+    return anchors.slice(0, -1).flatMap((start, i) =>
+      Array.from({ length: 4 }, (_, beat) => start + (anchors[i + 1] - start) * beat / 4))
+      .concat(anchors.at(-1));
+  }
+
+  function createGridEditor(points, offsets, duration) {
+    let locked = false;
+    let snapshot = [...offsets];
+    let past = [];
+    let future = [];
+    const sync = () => {
+      if (offsets.some((value, i) => value !== snapshot[i])) {
+        past = [];
+        future = [];
+        snapshot = [...offsets];
+      }
+    };
+    const restore = (values) => {
+      offsets.splice(0, offsets.length, ...values);
+      snapshot = [...offsets];
+    };
+    return {
+      get locked() { return locked; },
+      set locked(value) { locked = Boolean(value); },
+      get canUndo() { sync(); return !locked && past.length > 0; },
+      get canRedo() { sync(); return !locked && future.length > 0; },
+      shift(milliseconds) {
+        sync();
+        if (locked || !Number.isFinite(milliseconds) || !milliseconds || !(duration > 0)) return false;
+        const delta = milliseconds / 1000 / duration * 100;
+        if (points.some((point, i) => point + offsets[i] + delta < 0 || point + offsets[i] + delta > 100)) return false;
+        past.push([...offsets]);
+        future = [];
+        restore(offsets.map(value => value + delta));
+        return true;
+      },
+      undo() {
+        sync();
+        if (locked || !past.length) return false;
+        future.push([...offsets]);
+        restore(past.pop());
+        return true;
+      },
+      redo() {
+        sync();
+        if (locked || !future.length) return false;
+        past.push([...offsets]);
+        restore(future.pop());
+        return true;
+      },
+    };
+  }
+
+  const phraseTypes = ['INTRO', 'VERSE2', 'VERSE6', 'BRIDGE', 'CHORUS', 'OUTRO'];
+  function createPhraseEditor(duration, initial) {
+    const segments = initial.map(({ start, type }) => ({ start, type }));
+    let selected = 0;
+    return {
+      get segments() { return segments.map(segment => ({ ...segment })); },
+      get selected() { return selected; },
+      select(index) {
+        if (!Number.isInteger(index) || index < 0 || index >= segments.length) return false;
+        selected = index;
+        return true;
+      },
+      cut() {
+        const current = segments[selected];
+        const end = segments[selected + 1]?.start ?? duration;
+        const midpoint = (current.start + end) / 2;
+        if (!(midpoint > current.start && midpoint < end)) return false;
+        segments.splice(selected + 1, 0, { start: midpoint, type: current.type });
+        selected += 1;
+        return true;
+      },
+      setType(type) {
+        if (!phraseTypes.includes(type)) return false;
+        segments[selected].type = type;
+        return true;
+      },
+      clear() {
+        if (segments[selected].type === null) return false;
+        segments[selected].type = null;
+        return true;
+      },
+    };
+  }
+
   globalThis.CrossMusicDemo = {
     transport: { seek, advance, visibleWindow },
     filterTracks,
     samples: { pointAt, createEditor },
-    warp: { offset },
+    warp: { offset, gridPositions, createGridEditor },
+    phrases: { types: phraseTypes, createEditor: createPhraseEditor },
   };
 })();

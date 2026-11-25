@@ -1,0 +1,13 @@
+{
+  "name": "cross-music-editor-ui-shell",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Offline local-browser mockup dependencies for Cross Music Editor",
+  "scripts": {
+    "test": "node --test *.test.mjs"
+  },
+  "dependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  }
+}
