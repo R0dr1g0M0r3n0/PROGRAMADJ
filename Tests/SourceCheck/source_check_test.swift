@@ -23,7 +23,7 @@ enum SourceCheckTests {
         testWorkbenchCanOpenAndReturnFromSourceCheck()
         testModesExposeSpekAndFakinTheFunk()
         testSourceCheckModeSelectionSwitchesBothWays()
-        testMetadataContractHasFourteenColumns()
+        testMetadataContractHasThirtyFourColumns()
         testColumnWidthsAreBoundedAndIndependent()
         testFolderSidebarUsesSpanishSyntheticDemoFolders()
         testFolderSidebarStartsWithAllMusicSelectedAndCanSelectFolder()
@@ -556,11 +556,20 @@ enum SourceCheckTests {
         expect(selection.selectedMode == .spek, "the mode control must switch back to Spek")
     }
 
-    private static func testMetadataContractHasFourteenColumns() {
-        expect(SourceCheckColumn.allCases.count == 16, "Fakin' The Funk must expose the expanded metadata columns")
+    private static func testMetadataContractHasThirtyFourColumns() {
+        expect(SourceCheckColumn.allCases.count == 34, "Fakin' The Funk must match the 34-column reference contract")
+        expect(SourceCheckColumn.title.label == "Título", "Fakin' The Funk exposes title")
         expect(SourceCheckColumn.actualDuration.label == "Duración real", "Fakin' The Funk exposes actual duration")
         expect(SourceCheckColumn.realBitrate.label == "Bitrate real", "Fakin' The Funk exposes real bitrate")
-        expect(Set(SourceCheckColumn.allCases.map(\.rawValue)).count == 16, "metadata column identifiers must be unique")
+        expect(SourceCheckColumn.channelMode.label == "Modo de canal", "Fakin' The Funk exposes channel mode")
+        let referenceColumns = [
+            "Ruta", "Nombre y ruta", "Extensión", "Silencio", "Recorte", "Recorte máx.",
+            "Género", "ReplayGain (canción)", "ReplayGain (álbum)", "Conductor", "Compositor",
+            "Año", "N.º pista", "Artista álbum", "VBR", "Vendor", "BPM"
+        ]
+        let labels = SourceCheckColumn.allCases.map(\.label)
+        expect(referenceColumns.allSatisfy(labels.contains), "the table must expose the selected historical Fakin columns")
+        expect(Set(SourceCheckColumn.allCases.map(\.rawValue)).count == 34, "metadata column identifiers must be unique")
     }
 
     private static func testColumnWidthsAreBoundedAndIndependent() {

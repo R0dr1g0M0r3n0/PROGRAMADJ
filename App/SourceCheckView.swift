@@ -1037,14 +1037,17 @@ private struct SourceCheckSpekDemoView: View {
 }
 
 enum SourceCheckColumn: String, CaseIterable, Identifiable {
-    case name, artist, album, duration, actualDuration, bitrate, realBitrate, codec, sampleRate, bitDepth
-    case channels, size, modified, folder, status, notes
+    case name, title, artist, album, duration, actualDuration, bitrate, realBitrate, codec, sampleRate, bitDepth
+    case channels, channelMode, size, modified, folder, status, notes
+    case filenameAndPath, fileExtension, silence, clipping, maximumClipping, genre
+    case replayGainTrack, replayGainAlbum, conductor, composer, year, trackNumber, albumArtist, vbr, vendor, bpm
 
     var id: Self { self }
 
     var label: String {
         switch self {
         case .name: "Nombre"
+        case .title: "Título"
         case .artist: "Artista"
         case .album: "Álbum"
         case .duration: "Duración"
@@ -1055,17 +1058,35 @@ enum SourceCheckColumn: String, CaseIterable, Identifiable {
         case .sampleRate: "Frecuencia"
         case .bitDepth: "Profundidad"
         case .channels: "Canales"
+        case .channelMode: "Modo de canal"
         case .size: "Tamaño"
         case .modified: "Modificado"
-        case .folder: "Carpeta"
+        case .folder: "Ruta"
         case .status: "Estado"
         case .notes: "Nota"
+        case .filenameAndPath: "Nombre y ruta"
+        case .fileExtension: "Extensión"
+        case .silence: "Silencio"
+        case .clipping: "Recorte"
+        case .maximumClipping: "Recorte máx."
+        case .genre: "Género"
+        case .replayGainTrack: "ReplayGain (canción)"
+        case .replayGainAlbum: "ReplayGain (álbum)"
+        case .conductor: "Conductor"
+        case .composer: "Compositor"
+        case .year: "Año"
+        case .trackNumber: "N.º pista"
+        case .albumArtist: "Artista álbum"
+        case .vbr: "VBR"
+        case .vendor: "Vendor"
+        case .bpm: "BPM"
         }
     }
 
     var defaultWidth: Double {
         switch self {
         case .name: 210
+        case .title: 180
         case .artist: 140
         case .album: 180
         case .duration: 82
@@ -1076,11 +1097,28 @@ enum SourceCheckColumn: String, CaseIterable, Identifiable {
         case .sampleRate: 104
         case .bitDepth: 90
         case .channels: 80
+        case .channelMode: 110
         case .size: 90
         case .modified: 130
         case .folder: 190
         case .status: 118
         case .notes: 180
+        case .filenameAndPath: 280
+        case .fileExtension: 110
+        case .silence: 110
+        case .clipping: 110
+        case .maximumClipping: 120
+        case .genre: 140
+        case .replayGainTrack: 150
+        case .replayGainAlbum: 150
+        case .conductor: 140
+        case .composer: 140
+        case .year: 90
+        case .trackNumber: 100
+        case .albumArtist: 160
+        case .vbr: 80
+        case .vendor: 120
+        case .bpm: 80
         }
     }
 
@@ -1206,6 +1244,7 @@ struct DemoTrack: Identifiable {
     func value(for column: SourceCheckColumn) -> String {
         switch column {
         case .name: id
+        case .title: id
         case .artist: artist
         case .album: album
         case .duration: duration
@@ -1216,11 +1255,15 @@ struct DemoTrack: Identifiable {
         case .sampleRate: sampleRate
         case .bitDepth: bitDepth
         case .channels: channels
+        case .channelMode: channels
         case .size: size
         case .modified: modified
         case .folder: folder
         case .status: quality.rawValue
         case .notes: note
+        case .filenameAndPath, .fileExtension, .silence, .clipping, .maximumClipping, .genre,
+             .replayGainTrack, .replayGainAlbum, .conductor, .composer, .year, .trackNumber,
+             .albumArtist, .vbr, .vendor, .bpm: "—"
         }
     }
 }
@@ -1445,6 +1488,7 @@ struct SourceCheckFakinView: View {
     ) -> String {
         switch column {
         case .name: return media.name
+        case .title: return media.name
         case .artist, .album, .bitrate: return "—"
         case .duration:
             guard let info = facts?.flacStreamInfo, info.sampleRate > 0 else { return "—" }
@@ -1467,14 +1511,28 @@ struct SourceCheckFakinView: View {
             return facts?.flacStreamInfo.map { "\($0.bitsPerSample) bit" } ?? "—"
         case .channels:
             guard let channels = facts?.flacStreamInfo?.channels else { return "—" }
-            return channels == 2 ? "Estéreo" : "\(channels)"
+            return "\(channels)"
+        case .channelMode:
+            guard let channels = facts?.flacStreamInfo?.channels else { return "—" }
+            switch channels {
+            case 1: return "Mono"
+            case 2: return "Estéreo"
+            default: return "\(channels) canales"
+            }
         case .size:
             return facts?.fileMetadata.map { ByteCountFormatter.string(fromByteCount: $0.size, countStyle: .file) } ?? "—"
         case .modified:
             return facts?.fileMetadata.map { Self.dateFormatter.string(from: $0.modifiedAt) } ?? "—"
-        case .folder: return "Autorizado"
+        case .folder: return "—"
         case .status: return facts?.status ?? "Autorizado · sin analizar"
         case .notes: return facts?.flacStreamInfo == nil ? "Metadatos parciales" : "Datos reales"
+        case .filenameAndPath: return "—"
+        case .fileExtension:
+            let fileExtension = URL(fileURLWithPath: media.name).pathExtension
+            return fileExtension.isEmpty ? "—" : fileExtension.lowercased()
+        case .silence, .clipping, .maximumClipping, .genre, .replayGainTrack, .replayGainAlbum,
+             .conductor, .composer, .year, .trackNumber, .albumArtist, .vbr, .vendor, .bpm:
+            return "—"
         }
     }
 
