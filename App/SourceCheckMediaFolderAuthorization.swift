@@ -457,6 +457,45 @@ final class SourceCheckMediaFolderAuthorizationService: SourceCheckFolderAuthori
         return Self.metadata(from: info)
     }
 
+    func displayFacts(for id: String) throws -> SourceCheckAuthorizedMediaDisplayFacts {
+        let files = loadStoredFiles().filter { $0.id == id }
+        let folders = loadStoredMedia().filter { $0.id == id }
+        guard files.count + folders.count == 1 else { throw SourceCheckMetadataError.staleSelection }
+
+        let fileURL: URL
+        do {
+            if let file = files.first {
+                fileURL = try bookmarkAccess.resolveBookmark(file.bookmark)
+            } else if let record = folders.first {
+                let name = record.relativePath
+                guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.utf8.contains(0) else {
+                    throw SourceCheckMetadataError.invalidFile
+                }
+                let folderURL = try bookmarkAccess.resolveBookmark(record.folderBookmark)
+                fileURL = folderURL.appendingPathComponent(name, isDirectory: false)
+            } else {
+                throw SourceCheckMetadataError.staleSelection
+            }
+        } catch let error as SourceCheckMetadataError {
+            throw error
+        } catch {
+            throw SourceCheckMetadataError.unavailable
+        }
+
+        guard fileURL.isFileURL else { throw SourceCheckMetadataError.invalidFile }
+        do { try bookmarkAccess.beginAccess(to: fileURL) }
+        catch { throw SourceCheckMetadataError.denied }
+        defer { bookmarkAccess.endAccess(to: fileURL) }
+
+        let parentFolderName = fileURL.deletingLastPathComponent().lastPathComponent
+        guard !parentFolderName.isEmpty else { throw SourceCheckMetadataError.unavailable }
+        let fileExtension = fileURL.pathExtension
+        return SourceCheckAuthorizedMediaDisplayFacts(
+            parentFolderName: parentFolderName,
+            fileExtension: fileExtension.isEmpty ? nil : fileExtension.lowercased()
+        )
+    }
+
     // The receiver gets bounded interleaved Float32 chunks. Discard prior chunks if this throws.
     func decodeFLAC(for id: String, chunkFrames: Int, maximumFrames: Int,
                     isCancelled: @escaping () -> Bool = { false },

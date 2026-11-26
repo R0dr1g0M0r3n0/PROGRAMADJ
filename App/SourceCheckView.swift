@@ -194,6 +194,13 @@ struct SourceCheckStateStore {
         for media in authorizedMedia {
             var facts = SourceCheckAuthorizedMediaFacts()
             do {
+                let displayFacts = try service.displayFacts(for: media.id)
+                facts.displayFolderName = displayFacts.parentFolderName
+                facts.fileExtension = displayFacts.fileExtension
+            } catch {
+                // Display-only location metadata is optional; never expose a path on failure.
+            }
+            do {
                 facts.fileMetadata = try service.metadata(for: media.id)
             } catch let error as SourceCheckMetadataError {
                 facts.status = error.message
@@ -316,6 +323,14 @@ struct SourceCheckAuthorizedMediaFacts: Equatable {
     var fileMetadata: SourceCheckFileMetadata?
     var flacStreamInfo: SourceCheckFLACStreamInfo?
     var status: String?
+    var displayFolderName: String?
+    var fileExtension: String?
+    var title: String?
+}
+
+struct SourceCheckAuthorizedMediaDisplayFacts: Equatable {
+    let parentFolderName: String
+    let fileExtension: String?
 }
 
 /// App-lifecycle-owned observable reference shared by the UI and status boundary.
@@ -1488,7 +1503,7 @@ struct SourceCheckFakinView: View {
     ) -> String {
         switch column {
         case .name: return media.name
-        case .title: return media.name
+        case .title: return facts?.title ?? "—"
         case .artist, .album, .bitrate: return "—"
         case .duration:
             guard let info = facts?.flacStreamInfo, info.sampleRate > 0 else { return "—" }
@@ -1523,13 +1538,11 @@ struct SourceCheckFakinView: View {
             return facts?.fileMetadata.map { ByteCountFormatter.string(fromByteCount: $0.size, countStyle: .file) } ?? "—"
         case .modified:
             return facts?.fileMetadata.map { Self.dateFormatter.string(from: $0.modifiedAt) } ?? "—"
-        case .folder: return "—"
+        case .folder: return facts?.displayFolderName ?? "—"
         case .status: return facts?.status ?? "Autorizado · sin analizar"
         case .notes: return facts?.flacStreamInfo == nil ? "Metadatos parciales" : "Datos reales"
         case .filenameAndPath: return "—"
-        case .fileExtension:
-            let fileExtension = URL(fileURLWithPath: media.name).pathExtension
-            return fileExtension.isEmpty ? "—" : fileExtension.lowercased()
+        case .fileExtension: return facts?.fileExtension ?? "—"
         case .silence, .clipping, .maximumClipping, .genre, .replayGainTrack, .replayGainAlbum,
              .conductor, .composer, .year, .trackNumber, .albumArtist, .vbr, .vendor, .bpm:
             return "—"

@@ -16,6 +16,7 @@ The current Fakin' The Funk mode is a synthetic demonstration table with disable
 - `App/SourceCheckView.swift`
 - `App/SourceCheckMediaFolderAuthorization.swift`
 - `Tests/SourceCheck/source_check_test.swift`
+- `odd/tasks/fakin-the-funk-clone.md`
 
 ## Route
 - Delegated exploration if reference mapping requires multiple artifacts; single writer for the implementation; focused build/test verification.
@@ -23,10 +24,10 @@ The current Fakin' The Funk mode is a synthetic demonstration table with disable
 ## Tasks
 - [x] FTF-01 Map the installed reference controls and columns. Evidence: reference resource strings and UI mapping captured for import, folder selection, search, status filtering, real bitrate/duration, and spectrum actions.
 - [x] FTF-02 Replace the synthetic-only toolbar with working import/scan controls. Evidence: `SourceCheckFakinView` now exposes working file/folder authorization actions; authorized media scan facts are retained in `SourceCheckStateStore`.
-- [x] FTF-03 Render authorized files with real metadata/status values. Evidence: authorized rows now render real file size/date and FLAC codec, duration, sample rate, bit depth, channels, channel mode, title, and scan status; unavailable fields remain explicit.
+- [x] FTF-03 Render authorized files with real metadata/status values. Evidence: authorized rows render real file size/date and supported FLAC stream facts; tags without a parser, including title, remain unavailable as `—`, and scan status is explicit.
 - [x] FTF-04 Add focused tests for the Fakin' The Funk workflow. Evidence: Source Check tests cover the 34-column contract and real authorized-media scan facts.
 - [x] FTF-05 Build, test, and visually verify against the installed reference. Evidence: Debug build succeeded, `AudioForgeSourceCheckTests` passed 1/1, and the relaunched native app visibly exposes the expanded horizontally scrollable table.
-- [ ] FTF-06 Expand the native metadata table to match the historical HTML mockup's 34-column contract in commit `40c989b`. The first attempt reached 34 identifiers but an independent check found mismatched fields/order, missing Frequency and Image count, and a filename incorrectly shown as a title. Correct the exact contract and tests before marking complete; derive only values supported by authorized facts and render unavailable metadata as `—`. Route: delegated direct correction; trigger: source, tests, and evidence span multiple files. TDD: strict; runner: `ctest --test-dir build -C Debug -R '^AudioForgeSourceCheckTests$' --output-on-failure`.
+- [x] FTF-06 Expand the native metadata table to the historical HTML mockup's 34-column display contract. Supported authorized facts remain real; unavailable tags and analysis fields render as `—`. Strict TDD: focused assertions covered the new presentation facts; the Debug build and `AudioForgeSourceCheckTests` passed. Authorized scans retain only the parent folder name and real file extension for presentation; title remains `—` without a tag parser, and presentation facts stay outside snapshots/status. Route: delegated direct correction; trigger: source, tests, and evidence span multiple files.
 
 ## Acceptance criteria
 - Fakin' The Funk is useful with the same authorized files as Spek.

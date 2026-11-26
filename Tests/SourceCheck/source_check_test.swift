@@ -524,6 +524,13 @@ enum SourceCheckTests {
         expect(facts?.flacStreamInfo?.sampleRate == 8_000 && facts?.flacStreamInfo?.bitsPerSample == 16,
                "scanning displays real FLAC stream facts")
         expect(facts?.status == "Metadatos leídos · FLAC", "scanned FLAC row reports its real scan status")
+        expect(facts?.displayFolderName == folder.lastPathComponent,
+               "scan retains only the authorized file's parent folder name for presentation")
+        expect(facts?.fileExtension == "flac", "scan retains the real authorized file extension")
+        expect(facts?.title == nil, "a filename is not presented as a proven tagged title")
+        let encodedSnapshot = String(data: try! JSONEncoder().encode(state.makeSnapshot()), encoding: .utf8)!
+        expect(!encodedSnapshot.contains(folder.lastPathComponent) && !encodedSnapshot.contains(folder.path),
+               "presentation-only folder facts and absolute paths are excluded from snapshots")
         expect(state.selectedSpectrumColumns == nil, "library scan does not generate a spectrum preview")
     }
 
