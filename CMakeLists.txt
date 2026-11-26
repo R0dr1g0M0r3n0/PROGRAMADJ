@@ -42,6 +42,7 @@ add_executable(AudioForge MACOSX_BUNDLE
     App/PlaybackTimeline.swift
     App/SourceCheckView.swift
     App/SourceCheckMediaFolderAuthorization.swift
+    Assets/AppIcon.icns
     App/AgentControlStatusDispatcher.swift
     AgentControl/AgentControlStatusEndpoint.swift
     AgentControl/AgentControlStatusRegistration.swift
@@ -57,6 +58,14 @@ set_target_properties(AudioForge PROPERTIES
     XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER com.audioforge.studio
     XCODE_ATTRIBUTE_SWIFT_OBJC_BRIDGING_HEADER "${CMAKE_SOURCE_DIR}/App/AudioForge-Bridging-Header.h"
     XCODE_ATTRIBUTE_SWIFT_VERSION 5.0
+    MACOSX_BUNDLE_ICON_FILE "AppIcon.icns"
+)
+set_source_files_properties(Assets/AppIcon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+add_custom_command(TARGET AudioForge POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_DIR:AudioForge>/Contents/Resources"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_SOURCE_DIR}/Assets/AppIcon.icns"
+        "$<TARGET_BUNDLE_DIR:AudioForge>/Contents/Resources/AppIcon.icns"
 )
 
 add_executable(AudioForgeAgentControlLaunchAgent MACOSX_BUNDLE
