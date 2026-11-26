@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import AudioToolbox
 import Foundation
 import Darwin
@@ -199,6 +200,19 @@ enum SourceCheckMediaAuthorizationError: Error, Equatable {
 struct SourceCheckFileMetadata: Equatable {
     let size: Int64
     let modifiedAt: Date
+}
+
+struct SourceCheckCommonAudioMetadata: Equatable {
+    var title: String?
+    var artist: String?
+    var album: String?
+    var genre: String?
+    var year: String?
+    var trackNumber: String?
+    var albumArtist: String?
+    var composer: String?
+    var bpm: String?
+    var vendor: String?
 }
 
 struct SourceCheckFLACStreamInfo: Equatable {
@@ -494,6 +508,44 @@ final class SourceCheckMediaFolderAuthorizationService: SourceCheckFolderAuthori
             parentFolderName: parentFolderName,
             fileExtension: fileExtension.isEmpty ? nil : fileExtension.lowercased()
         )
+    }
+
+    func commonAudioMetadata(for id: String) throws -> SourceCheckCommonAudioMetadata {
+        let (descriptor, url) = try openAuthorizedDescriptor(for: id)
+        defer {
+            close(descriptor)
+            bookmarkAccess.endAccess(to: url)
+        }
+
+        let asset = AVURLAsset(url: url)
+        var result = SourceCheckCommonAudioMetadata()
+        for item in asset.commonMetadata {
+            guard let value = Self.metadataValue(item) else { continue }
+            let key = "\(item.commonKey?.rawValue ?? "") \(item.identifier?.rawValue ?? "")".lowercased()
+            if key.contains("title") { result.title = value }
+            else if key.contains("artist") && key.contains("album") { result.albumArtist = value }
+            else if key.contains("artist") { result.artist = value }
+            else if key.contains("album") { result.album = value }
+            else if key.contains("genre") || key.contains("type") { result.genre = value }
+            else if key.contains("composer") { result.composer = value }
+            else if key.contains("track") { result.trackNumber = value }
+            else if key.contains("tempo") || key.contains("bpm") { result.bpm = value }
+            else if key.contains("vendor") || key.contains("encoder") { result.vendor = value }
+            else if key.contains("date") || key.contains("year") { result.year = value }
+        }
+        return result
+    }
+
+    private static func metadataValue(_ item: AVMetadataItem) -> String? {
+        if let value = item.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
+            return value
+        }
+        if let value = item.numberValue { return value.stringValue }
+        if let value = item.dataValue, let string = String(data: value, encoding: .utf8) {
+            let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        return nil
     }
 
     // The receiver gets bounded interleaved Float32 chunks. Discard prior chunks if this throws.

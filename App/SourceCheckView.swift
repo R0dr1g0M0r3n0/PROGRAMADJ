@@ -200,6 +200,7 @@ struct SourceCheckStateStore {
             } catch {
                 // Display-only location metadata is optional; never expose a path on failure.
             }
+            do { facts.commonMetadata = try service.commonAudioMetadata(for: media.id) } catch { }
             do {
                 facts.fileMetadata = try service.metadata(for: media.id)
             } catch let error as SourceCheckMetadataError {
@@ -326,6 +327,7 @@ struct SourceCheckAuthorizedMediaFacts: Equatable {
     var displayFolderName: String?
     var fileExtension: String?
     var title: String?
+    var commonMetadata: SourceCheckCommonAudioMetadata?
 }
 
 struct SourceCheckAuthorizedMediaDisplayFacts: Equatable {
@@ -1503,8 +1505,10 @@ struct SourceCheckFakinView: View {
     ) -> String {
         switch column {
         case .name: return media.name
-        case .title: return facts?.title ?? "—"
-        case .artist, .album, .bitrate: return "—"
+        case .title: return facts?.commonMetadata?.title ?? "—"
+        case .artist: return facts?.commonMetadata?.artist ?? "—"
+        case .album: return facts?.commonMetadata?.album ?? "—"
+        case .bitrate: return "—"
         case .duration:
             guard let info = facts?.flacStreamInfo, info.sampleRate > 0 else { return "—" }
             return formatDuration(Double(info.totalSamples) / Double(info.sampleRate))
@@ -1543,9 +1547,16 @@ struct SourceCheckFakinView: View {
         case .notes: return facts?.flacStreamInfo == nil ? "Metadatos parciales" : "Datos reales"
         case .filenameAndPath: return "—"
         case .fileExtension: return facts?.fileExtension ?? "—"
-        case .silence, .clipping, .maximumClipping, .genre, .replayGainTrack, .replayGainAlbum,
-             .conductor, .composer, .year, .trackNumber, .albumArtist, .vbr, .vendor, .bpm:
+        case .silence, .clipping, .maximumClipping, .replayGainTrack, .replayGainAlbum, .vbr:
             return "—"
+        case .genre: return facts?.commonMetadata?.genre ?? "—"
+        case .conductor: return "—"
+        case .composer: return facts?.commonMetadata?.composer ?? "—"
+        case .year: return facts?.commonMetadata?.year ?? "—"
+        case .trackNumber: return facts?.commonMetadata?.trackNumber ?? "—"
+        case .albumArtist: return facts?.commonMetadata?.albumArtist ?? "—"
+        case .vendor: return facts?.commonMetadata?.vendor ?? "—"
+        case .bpm: return facts?.commonMetadata?.bpm ?? "—"
         }
     }
 

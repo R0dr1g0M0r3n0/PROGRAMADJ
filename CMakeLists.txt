@@ -153,7 +153,7 @@ if(BUILD_TESTING)
         App/AgentControlStatusDispatcher.swift
         Tests/SourceCheck/source_check_test.swift
     )
-    target_link_libraries(AudioForgeSourceCheckTests PRIVATE "-framework SwiftUI" "-framework AppKit")
+    target_link_libraries(AudioForgeSourceCheckTests PRIVATE "-framework SwiftUI" "-framework AppKit" "-framework AVFoundation")
     target_compile_options(AudioForgeSourceCheckTests PRIVATE -parse-as-library)
     add_test(NAME AudioForgeSourceCheckTests COMMAND AudioForgeSourceCheckTests)
 

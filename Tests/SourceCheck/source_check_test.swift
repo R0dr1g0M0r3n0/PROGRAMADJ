@@ -20,6 +20,7 @@ enum SourceCheckTests {
         testIndividualFileAuthorization()
         testSelectedFileMetadata()
         testAuthorizedMediaScanFacts()
+        testAuthorizedCommonAudioMetadata()
         testWorkbenchCanOpenAndReturnFromSourceCheck()
         testModesExposeSpekAndFakinTheFunk()
         testSourceCheckModeSelectionSwitchesBothWays()
@@ -532,6 +533,40 @@ enum SourceCheckTests {
         expect(!encodedSnapshot.contains(folder.lastPathComponent) && !encodedSnapshot.contains(folder.path),
                "presentation-only folder facts and absolute paths are excluded from snapshots")
         expect(state.selectedSpectrumColumns == nil, "library scan does not generate a spectrum preview")
+    }
+
+    @MainActor
+    private static func testAuthorizedCommonAudioMetadata() {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("TestFixtures/SourceCheck/synthetic-tone.flac")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("scan.flac")
+        try! FileManager.default.copyItem(at: fixture, to: file)
+        let defaultsName = "SourceCheckCommonMetadata.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: defaultsName)!
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let access = RecordingSourceCheckBookmarkAccess()
+        access.resolvedURL = file
+        let service = SourceCheckMediaFolderAuthorizationService(
+            filePicker: FixedSourceCheckFilePicker(url: file), bookmarkAccess: access, defaults: defaults
+        )
+        let media = try! service.authorizeFile()
+
+        let tags = try! service.commonAudioMetadata(for: media.id)
+
+        expect(tags.title == nil, "untagged synthetic FLAC has no title")
+        expect(tags.artist == nil, "untagged synthetic FLAC has no artist")
+        expect(tags.album == nil, "untagged synthetic FLAC has no album")
+        expect(tags.genre == nil, "untagged synthetic FLAC has no genre")
+        expect(tags.year == nil, "untagged synthetic FLAC has no year")
+        expect(tags.trackNumber == nil, "untagged synthetic FLAC has no track number")
+        expect(tags.albumArtist == nil, "untagged synthetic FLAC has no album artist")
+        expect(tags.composer == nil, "untagged synthetic FLAC has no composer")
+        expect(tags.bpm == nil, "untagged synthetic FLAC has no BPM")
+        expect(tags.vendor == nil, "untagged synthetic FLAC has no vendor tag")
+        expect(access.acquiredURLs.count == access.releasedURLs.count, "common metadata loading balances authorized scope")
+        expect(access.acquiredURLs.allSatisfy { $0 == file }, "common metadata loading resolves only the selected authorized URL")
     }
 
     @MainActor
