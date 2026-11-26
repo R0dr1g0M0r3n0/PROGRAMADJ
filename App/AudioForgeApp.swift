@@ -86,23 +86,10 @@ private struct AnalysisWorkbench: View {
         VStack(spacing: 0) {
             header
             Divider().overlay(Color.white.opacity(0.08))
-            if navigation.destination == .sourceCheck {
+            HStack(spacing: 0) {
+                sourceCheckExplorer
+                Divider().overlay(Color.white.opacity(0.08))
                 SourceCheckView(stateOwner: sourceCheckStateOwner)
-            } else {
-                if let playbackError = playback.errorMessage {
-                    playbackErrorBanner(playbackError)
-                }
-                if let presentation {
-                    analysisContent(presentation)
-                } else if isLoading {
-                    statePanel(title: "Preparing analysis", detail: "Reading audio and calculating a bounded spectral summary.", symbol: "waveform.path")
-                } else if let errorMessage {
-                    statePanel(title: "Analysis unavailable", detail: errorMessage, symbol: "exclamationmark.triangle")
-                } else {
-                    statePanel(title: "No audio analyzed", detail: "Choose an audio file to inspect its waveform and calibrated spectrum.", symbol: "waveform")
-                }
-                Spacer(minLength: 0)
-                footer
             }
         }
         .background(Color(red: 0.055, green: 0.071, blue: 0.09))
@@ -137,47 +124,104 @@ private struct AnalysisWorkbench: View {
         }
     }
 
+    private var sourceCheckExplorer: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("EXPLORADOR").font(.system(size: 10, weight: .bold)).tracking(1)
+                .foregroundStyle(.white.opacity(0.58))
+            Text("EDITORES ABIERTOS").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.5))
+            Label("Source Check", systemImage: "waveform.path")
+                .font(.system(size: 11, weight: .semibold)).foregroundStyle(.cyan)
+            Divider().overlay(Color.white.opacity(0.08))
+            Text("BIBLIOTECA DE EJEMPLO").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.5))
+            ForEach(SourceCheckFolder.allCases) { folder in
+                Button {
+                    sourceCheckStateOwner.selectSyntheticFolder(folder)
+                } label: {
+                    Label(folder.label, systemImage: folder.symbol)
+                        .font(.system(size: 11))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 5).padding(.horizontal, 6)
+                        .background(sourceCheckStateOwner.stateStore.selectedSyntheticFolder == folder ? Color.cyan.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 4))
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(sourceCheckStateOwner.stateStore.selectedSyntheticFolder == folder ? "Seleccionada" : "No seleccionada")
+            }
+            Divider().overlay(Color.white.opacity(0.08))
+            Text("ARCHIVOS").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.5))
+            TextField("Buscar archivos", text: Binding(
+                get: { sourceCheckStateOwner.stateStore.searchQuery },
+                set: { sourceCheckStateOwner.setSearchQuery($0) }
+            )).textFieldStyle(.roundedBorder).accessibilityLabel("Buscar archivos")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(sourceCheckStateOwner.stateStore.visibleAuthorizedMedia(), id: \.id) { media in
+                        Button {
+                            sourceCheckStateOwner.selectAuthorizedMedia(media)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(media.name).lineLimit(1)
+                                Text("Autorizado · sin analizar").font(.system(size: 9)).foregroundStyle(.secondary)
+                            }.frame(maxWidth: .infinity, alignment: .leading).padding(5)
+                                .background(sourceCheckStateOwner.stateStore.selectedAuthorizedMediaID == media.id ? Color.cyan.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 4))
+                        }.buttonStyle(.plain)
+                            .accessibilityLabel("\(media.name), autorizado, sin analizar")
+                            .accessibilityValue(sourceCheckStateOwner.stateStore.selectedAuthorizedMediaID == media.id ? "Seleccionado" : "No seleccionado")
+                    }
+                    Text("EJEMPLOS SINTÉTICOS").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary).padding(.top, 5)
+                    ForEach(sourceCheckStateOwner.stateStore.visibleSyntheticTracks()) { track in
+                        Button {
+                            var state = sourceCheckStateOwner.stateStore
+                            state.selectSyntheticTrack(id: track.id)
+                            sourceCheckStateOwner.replaceStateStore(state)
+                        } label: {
+                            Text(track.id).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(5)
+                                .background(sourceCheckStateOwner.stateStore.selectedSyntheticTrackID == track.id ? Color.cyan.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 4))
+                        }.buttonStyle(.plain).accessibilityLabel("\(track.id), ejemplo sintético")
+                    }
+                }.font(.system(size: 10))
+            }
+            Text("Carpetas sintéticas · solo demostración")
+                .font(.system(size: 10)).foregroundStyle(.white.opacity(0.5))
+        }
+        .padding(12).frame(width: SourceCheckLayout.librarySidebarWidth)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .background(Color.black.opacity(0.22))
+        .accessibilityLabel("Biblioteca de Source Check")
+    }
+
     private var header: some View {
         HStack(spacing: 14) {
             Image(systemName: "waveform.path.ecg")
                 .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(Color.cyan)
             VStack(alignment: .leading, spacing: 3) {
-                Text(navigation.destination.label.uppercased()).font(.system(size: 11, weight: .bold, design: .rounded)).tracking(1.5)
+            Text("SOURCE CHECK").font(.system(size: 11, weight: .bold, design: .rounded)).tracking(1.5)
                 Text(presentation?.title ?? "Cross Music Editor")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.white.opacity(0.66))
                     .lineLimit(1)
             }
             Spacer()
-            Picker("Área de trabajo", selection: Binding(
-                get: { navigation.destination },
-                set: { destination in
-                    switch destination {
-                    case .analysis:
-                        navigation.openAnalysis()
-                    case .sourceCheck:
-                        navigation.openSourceCheck()
+            HStack(spacing: 3) {
+                ForEach(SourceCheckMode.allCases) { mode in
+                    Button { sourceCheckStateOwner.selectMode(mode) } label: {
+                        Text(mode.label)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(sourceCheckStateOwner.stateStore.mode == mode ? Color.black : Color.white)
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(sourceCheckStateOwner.stateStore.mode == mode ? Color.cyan : Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
                     }
-                }
-            )) {
-                ForEach(AnalysisWorkbenchDestination.allCases) { destination in
-                    Text(destination.label).tag(destination)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(mode.label)
+                    .accessibilityAddTraits(sourceCheckStateOwner.stateStore.mode == mode ? .isSelected : [])
                 }
             }
-            .pickerStyle(.segmented)
-            .frame(width: 220)
-            .accessibilityLabel("Área de trabajo")
-            if navigation.destination == .analysis {
-                Button {
-                    importerPresented = true
-                } label: {
-                    Label("Abrir audio", systemImage: "folder")
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(Color(red: 0.11, green: 0.58, blue: 0.78))
-                .disabled(isLoading)
-            }
+            .padding(3)
+            .fixedSize()
+            .background(Color.white.opacity(0.08))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Modo de Source Check")
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 16)

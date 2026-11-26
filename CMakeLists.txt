@@ -73,12 +73,14 @@ set_source_files_properties(AgentControl/AgentControlPeerIdentity.mm PROPERTIES 
 set_target_properties(AudioForgeAgentControlLaunchAgent PROPERTIES
     MACOSX_BUNDLE_GUI_IDENTIFIER com.audioforge.studio.agent-control.launch-agent
     XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER com.audioforge.studio.agent-control.launch-agent
+    XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "Apple Development"
+    XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED YES
     XCODE_ATTRIBUTE_SWIFT_OBJC_BRIDGING_HEADER "${CMAKE_SOURCE_DIR}/AgentControl/LaunchAgent-Bridging-Header.h"
     XCODE_ATTRIBUTE_SWIFT_VERSION 5.0
 )
 
 if(BUILD_TESTING)
-    add_executable(AudioForgeAgentControlLaunchConfigurationTests
+    add_executable(AudioForgeAgentControlLaunchConfigurationTests MACOSX_BUNDLE
         AgentControl/AgentControlLaunchConfiguration.swift
         AgentControl/AgentControlLaunchAgent.swift
         AgentControl/AgentControlCommandRelay.swift
@@ -91,7 +93,41 @@ if(BUILD_TESTING)
         App/SourceCheckView.swift
         App/SourceCheckMediaFolderAuthorization.swift
         App/AgentControlStatusDispatcher.swift
+        Tests/AgentControlStatusRelay/AgentControlStatusRoundTrip.swift
         Tests/AgentControlStatusRelay/agent_control_launch_configuration_test.swift
+    )
+    set_target_properties(AudioForgeAgentControlLaunchConfigurationTests PROPERTIES
+        MACOSX_BUNDLE_GUI_IDENTIFIER com.audioforge.studio.agent-control-mcp
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER com.audioforge.studio.agent-control-mcp
+        XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "Apple Development"
+        XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED YES
+    )
+
+    add_executable(AudioForgeAgentControlStatusEndpointFixture MACOSX_BUNDLE
+        AgentControl/AgentControlLaunchConfiguration.swift
+        AgentControl/AgentControlPeerIdentity.mm
+        AgentControl/AgentControlStatusEndpoint.swift
+        AgentControl/AgentControlStatusRegistration.swift
+        AgentControl/AgentControlWireResponse.swift
+        App/SourceCheckView.swift
+        App/SourceCheckMediaFolderAuthorization.swift
+        App/AgentControlStatusDispatcher.swift
+        Tests/AgentControlStatusRelay/AgentControlStatusEndpointFixture.swift
+    )
+    target_link_libraries(AudioForgeAgentControlStatusEndpointFixture PRIVATE
+        "-framework Foundation" "-framework Security" "-framework SwiftUI" "-framework AppKit"
+    )
+    target_include_directories(AudioForgeAgentControlStatusEndpointFixture PRIVATE AgentControl)
+    target_compile_options(AudioForgeAgentControlStatusEndpointFixture PRIVATE
+        "$<$<COMPILE_LANGUAGE:Swift>:-parse-as-library>"
+    )
+    set_target_properties(AudioForgeAgentControlStatusEndpointFixture PROPERTIES
+        MACOSX_BUNDLE_GUI_IDENTIFIER com.audioforge.studio
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER com.audioforge.studio
+        XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY "Apple Development"
+        XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED YES
+        XCODE_ATTRIBUTE_SWIFT_OBJC_BRIDGING_HEADER "${CMAKE_SOURCE_DIR}/AgentControl/LaunchAgent-Bridging-Header.h"
+        XCODE_ATTRIBUTE_SWIFT_VERSION 5.0
     )
     target_link_libraries(AudioForgeAgentControlLaunchConfigurationTests PRIVATE "-framework Foundation" "-framework Security" "-framework SwiftUI" "-framework AppKit")
     target_include_directories(AudioForgeAgentControlLaunchConfigurationTests PRIVATE AgentControl)
@@ -103,9 +139,13 @@ if(BUILD_TESTING)
         XCODE_ATTRIBUTE_SWIFT_VERSION 5.0
     )
     add_test(NAME AudioForgeAgentControlLaunchConfigurationTests
-        COMMAND AudioForgeAgentControlLaunchConfigurationTests "$<TARGET_FILE:AudioForgeAgentControlLaunchAgent>"
+        COMMAND AudioForgeAgentControlLaunchConfigurationTests
+            "$<TARGET_FILE:AudioForgeAgentControlLaunchAgent>"
+            "$<TARGET_FILE:AudioForgeAgentControlStatusEndpointFixture>"
     )
-    add_dependencies(AudioForgeAgentControlLaunchConfigurationTests AudioForgeAgentControlLaunchAgent)
+    add_dependencies(AudioForgeAgentControlLaunchConfigurationTests
+        AudioForgeAgentControlLaunchAgent AudioForgeAgentControlStatusEndpointFixture
+    )
 
     add_executable(AudioForgeSourceCheckTests
         App/SourceCheckView.swift

@@ -24,15 +24,18 @@ final class AgentControlStatusRegistrationOwner: ObservableObject {
 final class AgentControlStatusRegistration: NSObject, NSXPCListenerDelegate, AgentControlStatusRegistering {
     private let configuration: AgentControlLaunchConfiguration
     private let endpoint: AgentControlStatusEndpoint
+    private let registrationAcknowledgement: @Sendable () -> Void
     private var listener: NSXPCListener?
     private var registration: NSXPCConnection?
 
     init(
         dispatcher: AgentControlStatusDispatcher,
-        configuration: AgentControlLaunchConfiguration = .production
+        configuration: AgentControlLaunchConfiguration = .production,
+        registrationAcknowledgement: @escaping @Sendable () -> Void = {}
     ) {
         self.configuration = configuration
         self.endpoint = AgentControlStatusEndpoint(dispatcher: dispatcher)
+        self.registrationAcknowledgement = registrationAcknowledgement
     }
 
     static func makeRegistrationRemoteInterface() -> NSXPCInterface {
@@ -70,7 +73,9 @@ final class AgentControlStatusRegistration: NSObject, NSXPCListenerDelegate, Age
             connection.invalidate()
             return
         }
-        proxy.registerAppEndpoint(listener.endpoint) {}
+        proxy.registerAppEndpoint(listener.endpoint) { [registrationAcknowledgement] in
+            registrationAcknowledgement()
+        }
     }
 
     func stop() {

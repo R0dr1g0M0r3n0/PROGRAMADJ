@@ -1,9 +1,25 @@
 import Foundation
+import UniformTypeIdentifiers
 
 @main
 enum SourceCheckTests {
     @MainActor
-    static func main() {
+    static func main() async {
+        testCompactSourceFacts()
+        testCompactLayout()
+        testSpekDemoScale()
+        testSyntheticLibrarySelection()
+        testVisualPresentation()
+        testStreamingSpectrum()
+        testSelectedFLACPresentation()
+        testSpectrumRequestIsolation()
+        await testFLACStreamInfo()
+        testFLACStreamInfo48kStereo24Bit()
+        testFLACAuthorization()
+        testSharedIndividualSelection()
+        testIndividualFileAuthorization()
+        testSelectedFileMetadata()
+        testAuthorizedMediaScanFacts()
         testWorkbenchCanOpenAndReturnFromSourceCheck()
         testModesExposeSpekAndFakinTheFunk()
         testSourceCheckModeSelectionSwitchesBothWays()
@@ -19,6 +35,7 @@ enum SourceCheckTests {
         testFolderAuthorizationUsesAnInProcessProtocolWithoutPlaybackDependencies()
         testMediaOnlyAuthorizerUsesInProcessAuthorizationAndPersistsAPICompatibleRecords()
         testMediaOnlyAuthorizerPreservesTypedUnavailableAndAuthorizationFailures()
+        testAuthorizedSelectionIsExplicitAndBoundToCurrentSummaries()
         testSharedStateStoreProducesBoundedSerializableSnapshot()
         testLifecycleOwnedStateIsSharedBySourceCheckAndStatusDispatcher()
         testStatusAdapterPreservesExistingAgentControlV1Response()
@@ -28,6 +45,493 @@ enum SourceCheckTests {
         testStatusDispatcherRejectsInvalidRequestsWithoutCallingProviders()
         testStatusDispatcherBoundsResponsesAndRejectsPathOrBookmarkData()
         print("SourceCheckTests passed")
+    }
+
+    private static func testCompactSourceFacts() {
+        var state = SourceCheckStateStore()
+        expect(state.compactSourceFacts.contains("Demo") && state.compactSourceFacts.contains("PCM") && state.compactSourceFacts.contains("16 bit"), "demo facts follow the selected synthetic track")
+        state.recordAuthorizedMedia([SourceCheckAuthorizedMediaSummary(id: "real", name: "Real.flac")])
+        state.selectAuthorizedMedia(id: "real")
+        expect(!state.compactSourceFacts.contains("PCM") && state.compactSourceFacts.contains("desconocido"), "unread real facts remain unknown")
+        state.recordFLACStreamInfo(.success(SourceCheckFLACStreamInfo(sampleRate: 8000, channels: 1, bitsPerSample: 16, totalSamples: 0)), for: "real")
+        expect(state.compactSourceFacts.contains("FLAC") && state.compactSourceFacts.contains("8000 Hz") && state.compactSourceFacts.contains("duración desconocida"), "FLAC facts reflect the header without inventing duration")
+    }
+
+    private static func testCompactLayout() {
+        expect(SourceCheckLayout.librarySidebarWidth == 216, "library belongs in the left sidebar")
+        expect(SourceCheckLayout.spectrumMinimumHeight <= 100, "spectrum can fit a typical viewport")
+    }
+
+    private static func testSpekDemoScale() {
+        expect(SourceCheckSpekDemo.frequencyLabels == ["24 kHz", "20 kHz", "10 kHz", "1 kHz", "0 Hz"], "frequency scale must match the mockup")
+        expect(SourceCheckSpekDemo.intensityLabels.first == "0 dB" && SourceCheckSpekDemo.intensityLabels.last == "−120 dB", "intensity scale must run from 0 to −120 dB")
+        expect(SourceCheckSpekDemo.timeLabels.first == "00:00" && SourceCheckSpekDemo.timeLabels.last == "03:30", "time scale must describe the synthetic example")
+        let energy = SourceCheckSpekDemo.energy(column: 20, row: 27)
+        expect(energy >= 0 && energy <= 1 && energy == SourceCheckSpekDemo.energy(column: 20, row: 27), "demo energy must be bounded and deterministic")
+    }
+
+    private static func testSyntheticLibrarySelection() {
+        var state = SourceCheckStateStore()
+        expect(state.visibleSyntheticTracks().count > 1, "initial table contains multiple demo tracks")
+        state.setSearchQuery("north arcade")
+        expect(state.visibleSyntheticTracks().map(\.id) == ["Blue Current.flac"], "search matches demo artist case-insensitively")
+        state.selectSyntheticTrack(id: "Blue Current.flac")
+        expect(state.selectedSyntheticTrack?.id == "Blue Current.flac", "preview follows demo selection")
+        state.selectSyntheticTrack(id: "missing")
+        expect(state.selectedSyntheticTrack?.id == "Blue Current.flac", "unknown demo selection is ignored")
+        state.recordAuthorizedMedia([SourceCheckAuthorizedMediaSummary(id: "real", name: "Real.flac")])
+        state.selectAuthorizedMedia(id: "real")
+        expect(state.selectedSyntheticTrack == nil, "authorized selection clears demo selection")
+        state.selectSyntheticTrack(id: "Blue Current.flac")
+        expect(state.selectedAuthorizedMedia == nil, "demo selection clears authorized selection")
+    }
+
+    private static func testVisualPresentation() {
+        let demo = SourceCheckVisualPresentation(selectedMediaName: nil)
+        expect(demo.showsSyntheticSpectrum, "empty selection shows a labeled demo")
+        expect(demo.sourceTitle == "Archivo de prueba sintético", "demo source must be clearly identified")
+        expect(demo.provenanceLabel == "INDETERMINADA", "provenance must not be invented")
+        let selected = SourceCheckVisualPresentation(selectedMediaName: "Fixture.flac")
+        expect(!selected.showsSyntheticSpectrum, "synthetic spectrum must not represent selected audio")
+        expect(selected.sourceTitle == "Fixture.flac", "selected source title uses authorized name")
+        expect(selected.provenanceLabel == "INDETERMINADA", "selected provenance remains unknown")
+    }
+
+    private static func testStreamingSpectrum() {
+        let fft = try! SourceCheckStreamingSpectrum(fftSize: 256, hopSize: 128, maxColumns: 8, channels: 1)
+        let tone = (0..<800).map { Float(sin(2.0 * Double.pi * 1000.0 * Double($0) / 8000.0)) }
+        try! fft.append(Array(tone.prefix(301)))
+        try! fft.append(Array(tone.dropFirst(301)))
+        let columns = fft.columns
+        expect(columns.count == 5, "streamed windows must overlap across chunks")
+        let peak = columns[0].indices.max(by: { columns[0][$0] < columns[0][$1] })!
+        expect(peak == 32, "1 kHz tone at 8 kHz must peak at FFT bin 32")
+        expect((try? SourceCheckStreamingSpectrum(fftSize: 256, hopSize: 128, maxColumns: 0, channels: 1)) == nil, "invalid limit rejected")
+        let bounded = try! SourceCheckStreamingSpectrum(fftSize: 256, hopSize: 128, maxColumns: 1, channels: 1)
+        expect((try? bounded.append(tone)) == nil, "column limit must fail rather than truncate silently")
+        let cancelled = try! SourceCheckStreamingSpectrum(fftSize: 256, hopSize: 128, maxColumns: 8, channels: 1)
+        expect((try? cancelled.append(tone, isCancelled: { true })) == nil, "cancellation must stop processing")
+    }
+
+    private static func testAuthorizedSelectionIsExplicitAndBoundToCurrentSummaries() {
+        var state = SourceCheckStateStore()
+        let first = SourceCheckAuthorizedMediaSummary(id: "fixture-1", name: "Fixture One.wav")
+        let second = SourceCheckAuthorizedMediaSummary(id: "fixture-2", name: "Fixture Two.wav")
+        state.recordAuthorizedMedia([first, second])
+        expect(state.selectedAuthorizedMedia == nil, "no media is selected initially")
+        state.selectAuthorizedMedia(id: "unknown")
+        expect(state.selectedAuthorizedMedia == nil, "unknown identifiers cannot be selected")
+        state.selectAuthorizedMedia(id: first.id)
+        expect(state.selectedAuthorizedMedia == first, "selection must resolve to an authorized summary")
+        expect(state.selectedMediaStatus == "Archivo seleccionado, sin analizar", "selection must explicitly remain unanalysed")
+        state.setSearchQuery("not visible")
+        expect(state.selectedAuthorizedMedia == first, "filtering must not alter selection")
+        state.selectAuthorizedMedia(id: second.id)
+        expect(state.selectedAuthorizedMedia == second, "another authorized row replaces selection")
+        state.recordAuthorizedMedia([first])
+        expect(state.selectedAuthorizedMedia == nil && state.selectedMediaStatus == nil, "removed authorization must clear selection")
+    }
+
+    private static func testSelectedFLACPresentation() {
+        var state = SourceCheckStateStore()
+        let a = SourceCheckAuthorizedMediaSummary(id: "a", name: "A")
+        let b = SourceCheckAuthorizedMediaSummary(id: "b", name: "B")
+        let info = SourceCheckFLACStreamInfo(sampleRate: 8000, channels: 1, bitsPerSample: 16, totalSamples: 800)
+        state.recordAuthorizedMedia([a, b])
+        state.selectAuthorizedMedia(id: a.id)
+        state.recordFLACStreamInfo(.success(info), for: a.id)
+        expect(state.selectedFLACStreamInfo == info, "selected FLAC header must be displayed")
+        state.selectAuthorizedMedia(id: b.id)
+        expect(state.selectedFLACStreamInfo == nil, "changing selection clears previous info")
+        state.recordFLACStreamInfo(.success(info), for: a.id)
+        expect(state.selectedFLACStreamInfo == nil, "late results must not attach to another selection")
+        state.recordFLACStreamInfo(.failure(.invalidFile), for: b.id)
+        expect(state.selectedFLACStreamError == .invalidFile, "header errors must be retained")
+        let columns: [[Float]] = [[0.0, 0.8, 0.1], [0.0, 0.2, 0.9]]
+        state.recordSpectrum(.success(columns), for: b.id)
+        expect(state.selectedSpectrumColumns == columns, "selected result must expose measured spectral columns")
+        state.selectAuthorizedMedia(id: a.id)
+        expect(state.selectedSpectrumColumns == nil, "changing selection must clear the prior spectrogram")
+        state.recordSpectrum(.success(columns), for: b.id)
+        expect(state.selectedSpectrumColumns == nil, "late analysis must not attach to another file")
+        state.recordSpectrum(.failure(.invalidFile), for: a.id)
+        expect(state.selectedSpectrumError == .invalidFile, "analysis errors must be retained without a spectrum")
+        state.recordAuthorizedMedia([])
+        expect(state.selectedFLACStreamError == nil && state.selectedSpectrumError == nil, "removed selection clears analysis errors")
+    }
+
+    private static func testSpectrumRequestIsolation() {
+        var state = SourceCheckStateStore()
+        let media = SourceCheckAuthorizedMediaSummary(id: "same", name: "same")
+        state.recordAuthorizedMedia([media])
+        state.selectAuthorizedMedia(id: media.id)
+        let old = state.beginSpectrumRequest(for: media.id)!
+        state.selectAuthorizedMedia(id: media.id)
+        let current = state.beginSpectrumRequest(for: media.id)!
+        state.finishSpectrumRequest(.success([[1]]), for: media.id, request: old)
+        expect(state.isAnalyzingSelectedMedia && state.selectedSpectrumColumns == nil, "old success cannot complete same-file reselection")
+        state.cancelSpectrumRequest(for: media.id, request: old)
+        expect(state.isAnalyzingSelectedMedia, "old cancellation cannot cancel current request")
+        state.finishSpectrumRequest(.failure(.unavailable), for: media.id, request: old)
+        expect(state.selectedSpectrumError == nil, "old error cannot replace current request")
+        state.finishSpectrumRequest(.success([[2]]), for: media.id, request: current)
+        expect(state.selectedSpectrumColumns == [[2]] && !state.isAnalyzingSelectedMedia, "current request completes")
+        state.finishSpectrumRequest(.failure(.unavailable), for: media.id, request: current)
+        expect(state.selectedSpectrumError == nil && state.selectedSpectrumColumns == [[2]], "completed request cannot complete twice")
+    }
+
+    @MainActor
+    private static func testFLACStreamInfo() async {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("TestFixtures/SourceCheck/synthetic-tone.flac")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("tone.flac")
+        try! FileManager.default.copyItem(at: fixture, to: file)
+        let suite = "SourceCheckStream.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let access = RecordingSourceCheckBookmarkAccess()
+        access.resolvedURL = file
+        let service = SourceCheckMediaFolderAuthorizationService(filePicker: FixedSourceCheckFilePicker(url: file), bookmarkAccess: access, defaults: defaults)
+        let item = try! service.authorizeFile()
+        let owner = SourceCheckStateOwner()
+        owner.recordAuthorizedMedia([item])
+        let library = SourceCheckFakinView(stateOwner: owner)
+        library.selectAuthorizedMedia(item, using: service)
+        expect(owner.stateStore.isAnalyzingSelectedMedia, "library selection must start spectrum analysis")
+        for _ in 0..<200 where owner.stateStore.isAnalyzingSelectedMedia {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        expect(owner.stateStore.selectedSpectrumColumns != nil, "library selection must publish measured FLAC spectra")
+        let authorizedOwner = SourceCheckStateOwner()
+        authorizedOwner.authorizeIndividualFile(using: service)
+        expect(authorizedOwner.stateStore.isAnalyzingSelectedMedia, "individual authorization must start FLAC analysis")
+        for _ in 0..<200 where authorizedOwner.stateStore.isAnalyzingSelectedMedia {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        expect(authorizedOwner.stateStore.selectedSpectrumColumns != nil, "individual authorization must publish a measured spectrum")
+
+        var decoderCancelled = false
+        owner.selectAuthorizedMedia(item, using: service, analyze: { _ in
+            do { try await Task.sleep(nanoseconds: 10_000_000_000) }
+            catch { decoderCancelled = true; throw error }
+            return []
+        })
+        await Task.yield()
+        var removed = owner.stateStore
+        removed.recordAuthorizedMedia([])
+        owner.replaceStateStore(removed)
+        for _ in 0..<100 where !decoderCancelled { await Task.yield() }
+        expect(decoderCancelled, "removing a selected authorization must cancel the decoder")
+        owner.recordAuthorizedMedia([item])
+        decoderCancelled = false
+        owner.selectAuthorizedMedia(item, using: service, analyze: { _ in
+            do { try await Task.sleep(nanoseconds: 10_000_000_000) }
+            catch { decoderCancelled = true; throw error }
+            return []
+        })
+        await Task.yield()
+        var synthetic = owner.stateStore
+        synthetic.selectSyntheticTrack(id: "Blue Current.flac")
+        owner.replaceStateStore(synthetic)
+        for _ in 0..<100 where !decoderCancelled { await Task.yield() }
+        expect(decoderCancelled, "selecting a synthetic track must cancel the decoder")
+        // Replacing the selected source must cancel and clear the analysis status.
+        owner.selectAuthorizedMedia(item, using: service)
+        var replacement = owner.stateStore
+        replacement.selectSyntheticTrack(id: "Blue Current.flac")
+        owner.replaceStateStore(replacement)
+        expect(owner.authorizationMessage == nil, "changing selection clears the old analysis message")
+
+        // Preserve a valid STREAMINFO header but remove the audio payload.
+        let original = try! Data(contentsOf: file)
+        try! original.prefix(42).write(to: file)
+        owner.selectAuthorizedMedia(item, using: service)
+        for _ in 0..<200 where owner.stateStore.isAnalyzingSelectedMedia {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        expect(owner.stateStore.selectedSpectrumError != nil, "truncated FLAC analysis must fail")
+        expect(owner.authorizationMessage != "Archivo autorizado; iniciando análisis FLAC.", "failure must replace the starting message")
+        try! original.write(to: file)
+        let input = try! service.boundedFLACInput(for: item.id, maximumBytes: 1_000_000)
+        expect(input == (try! Data(contentsOf: fixture)), "bounded input must match the synthetic FLAC")
+        expect((try? service.boundedFLACInput(for: item.id, maximumBytes: 16)) == nil, "oversized input must fail")
+        expect((try? service.boundedFLACInput(for: item.id, maximumBytes: 1_000_000, isCancelled: { true })) == nil, "cancelled input must fail")
+        expect((try? service.boundedFLACInput(for: "unknown", maximumBytes: 1_000_000)) == nil, "unknown input must fail")
+        expect((try? service.boundedFLACInput(for: item.id, maximumBytes: 17 * 1024 * 1024)) == nil, "hard input limit cannot be raised")
+        var cancellationChecks = 0
+        expect((try? service.boundedFLACInput(for: item.id, maximumBytes: 1_000_000, isCancelled: {
+            cancellationChecks += 1
+            return cancellationChecks > 1
+        })) == nil, "cancellation before publication must discard bytes")
+        var changed = false
+        expect((try? service.boundedFLACInput(for: item.id, maximumBytes: 1_000_000, isCancelled: {
+            if !changed {
+                changed = true
+                try! Data(repeating: 0, count: input.count).write(to: file)
+            }
+            return false
+        })) == nil, "a concurrent file change must discard input")
+        try! input.write(to: file)
+        var decoded: [Float] = []
+        let format = try! service.decodeFLAC(for: item.id, chunkFrames: 128, maximumFrames: 1000) { samples in
+            expect(samples.count <= 128, "decoder must bound chunks")
+            decoded.append(contentsOf: samples)
+        }
+        expect(format.sampleRate == 8000 && format.channels == 1 && decoded.count == 800, "synthetic FLAC must decode all frames")
+        let flacSpectrum = try! SourceCheckStreamingSpectrum(fftSize: 256, hopSize: 128, maxColumns: 8, channels: 1)
+        _ = try! service.decodeFLAC(for: item.id, chunkFrames: 73, maximumFrames: 1000) { try flacSpectrum.append($0) }
+        let directSpectrum = try! SourceCheckStreamingSpectrum(fftSize: 256, hopSize: 128, maxColumns: 8, channels: 1)
+        try! directSpectrum.append(decoded)
+        expect(flacSpectrum.columns == directSpectrum.columns && flacSpectrum.columns.count == 5, "decoded FLAC must produce chunk-independent real spectra")
+        expect(flacSpectrum.columns[0].max()! > 0, "decoded tone spectrum must not be silent")
+        let analyzedColumns = try! await service.analyzeFLAC(for: item.id)
+        expect(analyzedColumns.count == 2, "async FLAC analysis must return bounded windows from decoded samples")
+        let analyzedPeak = analyzedColumns[0].indices.max(by: { analyzedColumns[0][$0] < analyzedColumns[0][$1] })!
+        expect(analyzedPeak == 28 && analyzedColumns[0][analyzedPeak] > 0.01, "synthetic 440 Hz fixture must be visible at its measured frequency bin")
+
+        expect(decoded.contains { abs($0) > 0.01 }, "decoded tone must not be silent")
+        expect((try? service.decodeFLAC(for: item.id, chunkFrames: 128, maximumFrames: 500) { _ in }) == nil, "frame limit must fail")
+        expect((try? service.decodeFLAC(for: item.id, chunkFrames: 8193, maximumFrames: 1000) { _ in }) == nil, "chunk limit must fail")
+        expect((try? service.decodeFLAC(for: item.id, chunkFrames: 128, maximumFrames: 1000, isCancelled: { true }) { _ in }) == nil, "cancellation must fail")
+        expect((try? service.decodeFLAC(for: "unknown", chunkFrames: 128, maximumFrames: 1000) { _ in }) == nil, "unknown authorization must fail")
+        var deliveredChunks = 0
+        do {
+            _ = try service.decodeFLAC(for: item.id, chunkFrames: 128, maximumFrames: 1000, isCancelled: { deliveredChunks > 0 }) { _ in deliveredChunks += 1 }
+            expect(false, "mid-stream cancellation must throw")
+        } catch is CancellationError {
+            expect(deliveredChunks == 1, "cancellation must stop before the next chunk")
+        } catch { expect(false, "cancellation must have its own error") }
+        let info = try! service.flacStreamInfo(for: item.id)
+        expect(info.sampleRate == 8000 && info.channels == 1 && info.bitsPerSample == 16 && info.totalSamples == 800, "STREAMINFO must match the generated FLAC")
+        var presentation = SourceCheckStateStore()
+        presentation.recordAuthorizedMedia([item])
+        presentation.selectAuthorizedMedia(id: item.id)
+        presentation.recordFLACStreamInfo(.success(info), for: item.id)
+        expect(presentation.selectedFLACStreamInfo == info, "synthetic FLAC data must reach selected presentation")
+        presentation.beginSpectrumAnalysis(for: item.id)
+        expect(presentation.isAnalyzingSelectedMedia, "analysis enters a visible loading state")
+        presentation.recordSpectrum(.success(analyzedColumns), for: item.id)
+        expect(presentation.selectedSpectrumColumns == analyzedColumns && !presentation.isAnalyzingSelectedMedia, "measured columns leave loading and become the selected result")
+        presentation.beginSpectrumAnalysis(for: item.id)
+        presentation.cancelSpectrumAnalysis(for: item.id)
+        expect(!presentation.isAnalyzingSelectedMedia && presentation.selectedSpectrumColumns == nil, "cancellation clears partial or stale visualization")
+        expect((try? service.flacStreamInfo(for: "unknown")) == nil, "unknown authorization must fail")
+        access.resolvedURL = folder
+        let grouped = SourceCheckMediaFolderAuthorizationService(folderPicker: FixedSourceCheckFolderPicker(url: folder), bookmarkAccess: access, defaults: defaults)
+        let folderItem = try! grouped.authorizeFolder().first!
+        expect(try! grouped.boundedFLACInput(for: folderItem.id, maximumBytes: 1_000_000) == input, "folder-scoped input must match")
+        expect(try! grouped.flacStreamInfo(for: folderItem.id) == info, "folder scope reads the selected regular file")
+        var folderFrames = 0
+        _ = try! grouped.decodeFLAC(for: folderItem.id, chunkFrames: 64, maximumFrames: 1000) { folderFrames += $0.count }
+        expect(folderFrames == 800, "folder authorization must decode through its descriptor")
+        access.resolvedURL = file
+        try! Data([0x66, 0x4c, 0x61, 0x43]).write(to: file)
+        expect((try? service.flacStreamInfo(for: item.id)) == nil, "truncated FLAC must fail")
+        expect((try? service.decodeFLAC(for: item.id, chunkFrames: 128, maximumFrames: 1000) { _ in }) == nil, "truncated FLAC decode must fail")
+        try! FileManager.default.removeItem(at: file)
+        try! FileManager.default.createSymbolicLink(at: file, withDestinationURL: fixture)
+        expect((try? service.boundedFLACInput(for: item.id, maximumBytes: 1_000_000)) == nil, "input must reject symlink replacement")
+        expect((try? service.flacStreamInfo(for: item.id)) == nil, "symlink replacement must fail")
+        expect((try? service.decodeFLAC(for: item.id, chunkFrames: 128, maximumFrames: 1000) { _ in }) == nil, "decoder must reject symlink replacement")
+        access.resolvedURL = folder
+        expect((try? grouped.flacStreamInfo(for: folderItem.id)) == nil, "folder reads reject symlink replacement")
+        expect(access.acquiredURLs == access.releasedURLs, "FLAC reads must balance scoped access")
+    }
+
+    @MainActor
+    private static func testFLACStreamInfo48kStereo24Bit() {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("TestFixtures/SourceCheck/streaminfo-48khz-stereo-24bit.flac")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("tone.flac")
+        try! FileManager.default.copyItem(at: fixture, to: file)
+        let suite = "SourceCheckStreamInfo48k.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let access = RecordingSourceCheckBookmarkAccess()
+        access.resolvedURL = file
+        let service = SourceCheckMediaFolderAuthorizationService(filePicker: FixedSourceCheckFilePicker(url: file), bookmarkAccess: access, defaults: defaults)
+        let item = try! service.authorizeFile()
+
+        let info = try! service.flacStreamInfo(for: item.id)
+        expect(info.sampleRate == 48_000, "generated FLAC sample rate must be 48 kHz")
+        expect(info.channels == 2, "generated FLAC must be stereo")
+        expect(info.bitsPerSample == 24, "generated FLAC must be 24-bit")
+        expect(info.totalSamples == 60_000, "generated FLAC must report all 60,000 samples")
+        expect(Double(info.totalSamples) / Double(info.sampleRate) == 1.25, "generated FLAC duration must be 1.25 seconds")
+    }
+
+    @MainActor
+    private static func testFLACAuthorization() {
+        let flacType = UTType(filenameExtension: "flac")!
+        expect(flacType.identifier == "org.xiph.flac" && flacType.conforms(to: .audio) && !flacType.isDynamic, "FLAC must resolve to a registered audio type")
+        expect(SystemSourceCheckMediaFilePicker.allowedContentTypes.contains(flacType), "the native picker must admit FLAC")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("synthetic.FLAC")
+        try! Data([0x66, 0x4c, 0x61, 0x43]).write(to: file)
+        let link = folder.appendingPathComponent("link.flac")
+        try! FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        let suite = "SourceCheckFLAC.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let access = RecordingSourceCheckBookmarkAccess()
+        access.resolvedURL = file
+        let single = SourceCheckMediaFolderAuthorizationService(filePicker: FixedSourceCheckFilePicker(url: file), bookmarkAccess: access, defaults: defaults)
+        let selected = try! single.authorizeFile()
+        expect(selected.name == "synthetic", "individual FLAC selection is accepted case-insensitively")
+        let metadata = try! single.metadata(for: selected.id)
+        expect(metadata.size == 4 && metadata.modifiedAt.timeIntervalSince1970 > 0, "individual FLAC exposes filesystem metadata")
+        expect(access.bookmarkedURLs == [file] && access.readOnlyBookmarkRequests == 1, "individual FLAC grants only read-only file scope")
+        let linkService = SourceCheckMediaFolderAuthorizationService(filePicker: FixedSourceCheckFilePicker(url: link), bookmarkAccess: access, defaults: defaults)
+        expectMediaAuthorizationFailure(.invalidFile) { try linkService.authorizeFile() }
+        access.resolvedURL = folder
+        let grouped = SourceCheckMediaFolderAuthorizationService(folderPicker: FixedSourceCheckFolderPicker(url: folder), bookmarkAccess: access, defaults: defaults)
+        let items = try! grouped.authorizeFolder()
+        expect(items.count == 1 && items[0].name == "synthetic", "folder enumeration includes FLAC but rejects symlinks")
+        expect(try! grouped.metadata(for: items[0].id).size == 4, "folder FLAC exposes filesystem metadata")
+        expect(access.acquiredURLs == access.releasedURLs, "all scopes remain balanced")
+        var state = SourceCheckStateStore()
+        state.recordAuthorizedMedia([selected]); state.selectAuthorizedMedia(id: selected.id)
+        expect(state.selectedMediaStatus == "Archivo seleccionado, sin analizar", "FLAC selection is not analysis")
+    }
+
+    @MainActor
+    private static func testSharedIndividualSelection() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("synthetic.flac")
+        try! Data([0]).write(to: file)
+        let defaults = UserDefaults(suiteName: "SourceCheckShared.\(UUID().uuidString)")!
+        let access = RecordingSourceCheckBookmarkAccess()
+        access.resolvedURL = file
+        let service = SourceCheckMediaFolderAuthorizationService(filePicker: FixedSourceCheckFilePicker(url: file), bookmarkAccess: access, defaults: defaults)
+        var state = SourceCheckStateStore()
+        try! SourceCheckIndividualSelection.authorize(using: service, state: &state)
+        expect(state.selectedAuthorizedMedia?.name == "synthetic", "individual selection selects authorized media")
+        expect(state.selectedMediaStatus != nil, "selected file remains unanalysed")
+        expect(defaults.data(forKey: SourceCheckMediaFolderAuthorizationService.storageKey) == nil, "individual selection never authorizes a folder")
+    }
+
+    @MainActor
+    private static func testIndividualFileAuthorization() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("fixture.wav")
+        try! Data([1, 2, 3]).write(to: file)
+        let defaults = UserDefaults(suiteName: "SourceCheckFile.\(UUID().uuidString)")!
+        let access = RecordingSourceCheckBookmarkAccess()
+        access.resolvedURL = file
+        let service = SourceCheckMediaFolderAuthorizationService(filePicker: FixedSourceCheckFilePicker(url: file), bookmarkAccess: access, defaults: defaults)
+        let media = try! service.authorizeFile()
+        expect(media.name == "fixture", "chosen file is represented by its name")
+        expect(access.acquiredURLs == [file] && access.releasedURLs == [file], "only file scope is acquired and balanced")
+        expect(access.bookmarkedURLs == [file] && access.readOnlyBookmarkRequests == 1, "a read-only bookmark belongs to the selected file, not its folder")
+        expect(try! service.metadata(for: media.id).size == 3, "file bookmark supplies metadata")
+        expect(access.acquiredURLs == [file, file] && access.releasedURLs == [file, file], "metadata uses only file scope")
+        expect(defaults.data(forKey: SourceCheckMediaFolderAuthorizationService.storageKey) == nil, "file authorization does not change folder records")
+        let cancelled = SourceCheckMediaFolderAuthorizationService(filePicker: FixedSourceCheckFilePicker(url: nil), bookmarkAccess: access, defaults: defaults)
+        expectMediaAuthorizationFailure(.cancelled) { try cancelled.authorizeFile() }
+        let unsupported = folder.appendingPathComponent("fixture.txt")
+        try! Data().write(to: unsupported)
+        let invalid = SourceCheckMediaFolderAuthorizationService(filePicker: FixedSourceCheckFilePicker(url: unsupported), bookmarkAccess: access, defaults: defaults)
+        expectMediaAuthorizationFailure(.invalidFile) { try invalid.authorizeFile() }
+        try! FileManager.default.removeItem(at: file)
+        try! FileManager.default.createSymbolicLink(at: file, withDestinationURL: unsupported)
+        expectMetadataFailure(.invalidFile) { try service.metadata(for: media.id) }
+    }
+
+    @MainActor
+    private final class FixedSourceCheckFilePicker: SourceCheckMediaFilePicking {
+        let url: URL?
+        init(url: URL?) { self.url = url }
+        func chooseFile() -> URL? { url }
+    }
+
+    @MainActor
+    private static func testSelectedFileMetadata() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("fixture.wav")
+        try! Data([1, 2]).write(to: file)
+        let suite = "SourceCheckMetadata.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let access = RecordingSourceCheckBookmarkAccess()
+        access.resolvedURL = folder
+        let service = SourceCheckMediaFolderAuthorizationService(folderPicker: FixedSourceCheckFolderPicker(url: folder), bookmarkAccess: access, defaults: defaults)
+        let id = try! service.authorizeFolder()[0].id
+        let metadata = try! service.metadata(for: id)
+        expect(metadata.size == 2, "metadata reports file size")
+        expect(metadata.modifiedAt.timeIntervalSince1970 > 0, "metadata reports modification date")
+        try! FileManager.default.removeItem(at: file)
+        try! Data([1, 2, 3, 4]).write(to: file)
+        expect(try! service.metadata(for: id).size == 4, "regular replacement at the authorized name is accepted")
+        try! FileManager.default.removeItem(at: file)
+        expectMetadataFailure(.missing) { try service.metadata(for: id) }
+        try! FileManager.default.createSymbolicLink(at: file, withDestinationURL: folder.appendingPathComponent("elsewhere"))
+        expectMetadataFailure(.invalidFile) { try service.metadata(for: id) }
+        expectMetadataFailure(.staleSelection) { try service.metadata(for: "unknown") }
+        var records = try! PropertyListSerialization.propertyList(from: defaults.data(forKey: SourceCheckMediaFolderAuthorizationService.storageKey)!, options: [], format: nil) as! [[String: Any]]
+        records[0]["relativePath"] = "../outside.wav"
+        defaults.set(try! PropertyListSerialization.data(fromPropertyList: records, format: .binary, options: 0), forKey: SourceCheckMediaFolderAuthorizationService.storageKey)
+        expectMetadataFailure(.invalidFile) { try service.metadata(for: id) }
+        records[0]["relativePath"] = "fixture.wav"
+        defaults.set(try! PropertyListSerialization.data(fromPropertyList: records, format: .binary, options: 0), forKey: SourceCheckMediaFolderAuthorizationService.storageKey)
+        var state = SourceCheckStateStore()
+        state.recordAuthorizedMedia([SourceCheckAuthorizedMediaSummary(id: id, name: "fixture")])
+        state.selectAuthorizedMedia(id: id)
+        state.recordAuthorizedMedia([])
+        state.recordMetadata(.success(metadata), for: id)
+        expect(state.selectedMetadata == nil, "stale results cannot repopulate a removed selection")
+        access.denyAccess = true
+        expectMetadataFailure(.denied) { try service.metadata(for: id) }
+        expect(access.acquiredURLs.count == access.releasedURLs.count, "all successful scope acquisitions are balanced")
+    }
+
+    @MainActor
+    private static func testAuthorizedMediaScanFacts() {
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("TestFixtures/SourceCheck/synthetic-tone.flac")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("scan.flac")
+        try! FileManager.default.copyItem(at: fixture, to: file)
+        let defaultsName = "SourceCheckScan.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: defaultsName)!
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let access = RecordingSourceCheckBookmarkAccess()
+        access.resolvedURL = file
+        let service = SourceCheckMediaFolderAuthorizationService(
+            filePicker: FixedSourceCheckFilePicker(url: file), bookmarkAccess: access, defaults: defaults
+        )
+        let media = try! service.authorizeFile()
+        var state = SourceCheckStateStore()
+        state.recordAuthorizedMedia([media])
+
+        state.scanAuthorizedMedia(using: service)
+
+        let facts = state.authorizedMediaFacts[media.id]
+        expect(facts?.fileMetadata?.size == (try! FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value,
+               "scanning displays the authorized file's real size")
+        expect(facts?.flacStreamInfo?.sampleRate == 8_000 && facts?.flacStreamInfo?.bitsPerSample == 16,
+               "scanning displays real FLAC stream facts")
+        expect(facts?.status == "Metadatos leídos · FLAC", "scanned FLAC row reports its real scan status")
+        expect(state.selectedSpectrumColumns == nil, "library scan does not generate a spectrum preview")
+    }
+
+    @MainActor
+    private static func expectMetadataFailure(_ expected: SourceCheckMetadataError, operation: () throws -> SourceCheckFileMetadata) {
+        do { _ = try operation(); fatalError("expected metadata failure") }
+        catch let error as SourceCheckMetadataError { expect(error == expected, "metadata failure must be typed") }
+        catch { fatalError("unexpected metadata failure") }
     }
 
     private static func testWorkbenchCanOpenAndReturnFromSourceCheck() {
@@ -53,8 +557,10 @@ enum SourceCheckTests {
     }
 
     private static func testMetadataContractHasFourteenColumns() {
-        expect(SourceCheckColumn.allCases.count == 14, "Fakin' The Funk must expose exactly fourteen metadata columns")
-        expect(Set(SourceCheckColumn.allCases.map(\.rawValue)).count == 14, "metadata column identifiers must be unique")
+        expect(SourceCheckColumn.allCases.count == 16, "Fakin' The Funk must expose the expanded metadata columns")
+        expect(SourceCheckColumn.actualDuration.label == "Duración real", "Fakin' The Funk exposes actual duration")
+        expect(SourceCheckColumn.realBitrate.label == "Bitrate real", "Fakin' The Funk exposes real bitrate")
+        expect(Set(SourceCheckColumn.allCases.map(\.rawValue)).count == 16, "metadata column identifiers must be unique")
     }
 
     private static func testColumnWidthsAreBoundedAndIndependent() {
@@ -519,6 +1025,11 @@ enum SourceCheckTests {
     @MainActor
     private final class RecordingSourceCheckBookmarkAccess: SourceCheckMediaBookmarkAccessing {
         let bookmark = Data("fixture-bookmark".utf8)
+        private(set) var bookmarkedURLs: [URL] = []
+        private(set) var readOnlyBookmarkRequests = 0
+        var resolvedURL: URL?
+        var denyAccess = false
+        func resolveBookmark(_ data: Data) throws -> URL { guard let resolvedURL else { throw SourceCheckMediaAuthorizationError.unavailable }; return resolvedURL }
         let beginAccessError: SourceCheckMediaAuthorizationError?
         let bookmarkError: SourceCheckMediaAuthorizationError?
         private(set) var acquiredURLs: [URL] = []
@@ -533,11 +1044,17 @@ enum SourceCheckTests {
         }
 
         func beginAccess(to url: URL) throws {
+            if denyAccess { throw SourceCheckMediaAuthorizationError.unauthorized }
             if let beginAccessError { throw beginAccessError }
             acquiredURLs.append(url)
         }
         func endAccess(to url: URL) { releasedURLs.append(url) }
+        func createReadOnlyBookmark(for url: URL) throws -> Data {
+            readOnlyBookmarkRequests += 1
+            return try createBookmark(for: url)
+        }
         func createBookmark(for url: URL) throws -> Data {
+            bookmarkedURLs.append(url)
             if let bookmarkError { throw bookmarkError }
             return bookmark
         }

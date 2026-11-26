@@ -5,10 +5,21 @@ enum AgentControlLaunchConfigurationTests {
     private static var expectationFailures: [String] = []
 
     static func main() {
-        guard CommandLine.arguments.count == 2 else {
-            fail("expected the built AgentControlLaunchAgent executable path from CTest")
+        guard CommandLine.arguments.count == 3 else {
+            fail("expected the built AgentControlLaunchAgent and status endpoint fixture paths from CTest")
         }
         let launchAgentExecutableURL = URL(fileURLWithPath: CommandLine.arguments[1])
+        let statusEndpointExecutableURL = URL(fileURLWithPath: CommandLine.arguments[2])
+        let combinedFailure = AgentControlStatusRoundTripFailure(
+            requestError: NSError(domain: "RequestFailure", code: 1,
+                                  userInfo: [NSLocalizedDescriptionKey: "status request failed"]),
+            cleanupError: NSError(domain: "CleanupFailure", code: 2,
+                                  userInfo: [NSLocalizedDescriptionKey: "launchd cleanup failed"])
+        )
+        expect(combinedFailure.localizedDescription.contains("status request failed"),
+               "combined round-trip failure must preserve the original request error")
+        expect(combinedFailure.localizedDescription.contains("launchd cleanup failed"),
+               "combined round-trip failure must preserve the cleanup error")
         let production = AgentControlLaunchConfiguration.production
         expect(production.registrationService == "com.audioforge.studio.agent-control.registration",
                "production registration Mach name must remain unchanged")
@@ -69,6 +80,14 @@ enum AgentControlLaunchConfigurationTests {
         )
         if !launchdFailures.isEmpty {
             fail("real launchd bootstrap/cleanup failed:\n- " + launchdFailures.joined(separator: "\n- "))
+        }
+        do {
+            try AgentControlStatusRoundTrip.run(
+                launchAgentExecutableURL: launchAgentExecutableURL,
+                endpointExecutableURL: statusEndpointExecutableURL
+            )
+        } catch {
+            fail("real status XPC round-trip failed: \(error.localizedDescription)")
         }
         let launchdFailurePathFailures = testLaunchdFailurePaths(
             firstConfiguration: isolated,
