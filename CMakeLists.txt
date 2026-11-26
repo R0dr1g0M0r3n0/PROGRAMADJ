@@ -58,7 +58,7 @@ set_target_properties(AudioForge PROPERTIES
     XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER com.audioforge.studio
     XCODE_ATTRIBUTE_SWIFT_OBJC_BRIDGING_HEADER "${CMAKE_SOURCE_DIR}/App/AudioForge-Bridging-Header.h"
     XCODE_ATTRIBUTE_SWIFT_VERSION 5.0
-    MACOSX_BUNDLE_ICON_FILE "AppIcon.icns"
+    MACOSX_BUNDLE_ICON_FILE "AppIcon"
 )
 set_source_files_properties(Assets/AppIcon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
 add_custom_command(TARGET AudioForge POST_BUILD
