@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -37,10 +38,16 @@ private struct SamplePCMWindow: Sendable {
 
 @main
 struct AudioForgeApp: App {
+    @NSApplicationDelegateAdaptor(AudioForgeApplicationDelegate.self) private var applicationDelegate
     @StateObject private var sourceCheckStateOwner: SourceCheckStateOwner
     @StateObject private var agentControlStatusRegistrationOwner: AgentControlStatusRegistrationOwner
 
     init() {
+        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let icon = NSImage(contentsOf: iconURL) {
+            NSApplication.shared.applicationIconImage = icon
+        }
+
         let sourceCheckStateOwner = SourceCheckStateOwner()
         _sourceCheckStateOwner = StateObject(wrappedValue: sourceCheckStateOwner)
         let registration = AgentControlStatusRegistration(
@@ -56,6 +63,14 @@ struct AudioForgeApp: App {
             AnalysisWorkbench(sourceCheckStateOwner: sourceCheckStateOwner)
                 .frame(minWidth: 820, minHeight: 620)
         }
+    }
+}
+
+private final class AudioForgeApplicationDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+              let icon = NSImage(contentsOf: iconURL) else { return }
+        NSApplication.shared.applicationIconImage = icon
     }
 }
 

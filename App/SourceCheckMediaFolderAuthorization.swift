@@ -33,6 +33,13 @@ protocol SourceCheckMediaFilePicking {
 
 private enum SourceCheckSupportedMedia {
     static let extensions: Set<String> = ["aif", "aiff", "caf", "flac", "m4a", "mp3", "wav"]
+
+    static func contentType(forExtension fileExtension: String) -> UTType? {
+        guard fileExtension.lowercased() == "flac" else {
+            return UTType(filenameExtension: fileExtension)
+        }
+        return UTType(importedAs: "org.xiph.flac", conformingTo: .audio)
+    }
 }
 
 enum SourceCheckFLACDecoder {
@@ -116,6 +123,7 @@ private func sourceCheckFLACIsDecodeCancelled(_ rawContext: UnsafeMutableRawPoin
 
 private final class SourceCheckFLACSpectrumContext {
     var spectrum: SourceCheckStreamingSpectrum?
+    var firstChannelSpectrum: SourceCheckStreamingSpectrum?
     var sampleRate: UInt32 = 0
     var error: Error?
     var isCancelled: () -> Bool = { Task.isCancelled }
@@ -148,6 +156,10 @@ private func sourceCheckFLACPrepareSpectrum(
             maxColumns: 2048,
             channels: Int(channels)
         )
+        context.firstChannelSpectrum = try SourceCheckStreamingSpectrum(
+            fftSize: fftSize, hopSize: usesDenseWindows ? 256 : fftSize,
+            maxColumns: 2048, channels: Int(channels), firstChannelOnly: true
+        )
         context.sampleRate = sampleRate
         context.fftSize = fftSize
         context.sparseBlockStride = UInt64(sparseBlockStride)
@@ -170,11 +182,12 @@ private func sourceCheckFLACReceiveSpectrumSamples(
 ) -> Int32 {
     guard let rawContext, let samples, frames > 0, (1...8).contains(channels) else { return 0 }
     let context = Unmanaged<SourceCheckFLACSpectrumContext>.fromOpaque(rawContext).takeUnretainedValue()
-    guard let spectrum = context.spectrum, !context.isCancelled() else { return 0 }
+    guard let spectrum = context.spectrum, let firstChannelSpectrum = context.firstChannelSpectrum, !context.isCancelled() else { return 0 }
     do {
         if context.usesDenseWindows {
-            try spectrum.append(Array(UnsafeBufferPointer(start: samples, count: Int(frames) * Int(channels))),
-                                isCancelled: context.isCancelled)
+            let chunk = Array(UnsafeBufferPointer(start: samples, count: Int(frames) * Int(channels)))
+            try spectrum.append(chunk, isCancelled: context.isCancelled)
+            try firstChannelSpectrum.append(chunk, isCancelled: context.isCancelled)
         } else {
             for frame in 0..<Int(frames) {
                 if context.isCancelled() { throw CancellationError() }
@@ -186,6 +199,7 @@ private func sourceCheckFLACReceiveSpectrumSamples(
                     start: samples.advanced(by: sampleStart), count: Int(channels)))
                 if absoluteFrame % UInt64(context.fftSize) == UInt64(context.fftSize - 1) {
                     try spectrum.append(context.sparseWindow, isCancelled: context.isCancelled)
+                    try firstChannelSpectrum.append(context.sparseWindow, isCancelled: context.isCancelled)
                     context.sparseWindow.removeAll(keepingCapacity: true)
                 }
             }
@@ -204,7 +218,24 @@ private func sourceCheckFLACIsCancelled(_ rawContext: UnsafeMutableRawPointer?) 
     return context.isCancelled() ? 1 : 0
 }
 
-private func sourceCheckAnalyzeFLACDescriptor(_ descriptor: Int32, maximumFrames: Int64) throws -> [[Float]] {
+struct SourceCheckSpectrumMeasurement {
+    let sampleRate: Double
+    let windowCount: Int
+    let bandPower: Double?
+    let displayColumns: [[Float]]
+
+    init(columns: [[Float]], sampleRate: Double, displayColumns: [[Float]]? = nil,
+         measureBand: ([[Float]], Double) -> Double? = { columns, rate in
+             SourceCheckBandPower.measure(columns: columns, sampleRate: rate, lowerHz: 19_000, upperHz: 20_000)
+         }) {
+        self.sampleRate = sampleRate
+        self.windowCount = columns.count
+        self.bandPower = measureBand(columns, sampleRate)
+        self.displayColumns = displayColumns ?? columns
+    }
+}
+
+private func sourceCheckAnalyzeFLACDescriptor(_ descriptor: Int32, maximumFrames: Int64) throws -> SourceCheckSpectrumMeasurement {
     var before = stat()
     var magic = [UInt8](repeating: 0, count: 4)
     guard fstat(descriptor, &before) == 0, before.st_size >= 42,
@@ -224,20 +255,25 @@ private func sourceCheckAnalyzeFLACDescriptor(_ descriptor: Int32, maximumFrames
     if context.isCancelled() || status == 1 { throw CancellationError() }
     if let error = context.error { throw error }
     guard status == 0, sampleRate > 0, sampleRate == context.sampleRate, (1...8).contains(channels), frameLength > 0,
-          let spectrum = context.spectrum else { throw SourceCheckMetadataError.invalidFile }
+          let spectrum = context.spectrum, let firstChannelSpectrum = context.firstChannelSpectrum,
+          spectrum.columns.count == firstChannelSpectrum.columns.count else { throw SourceCheckMetadataError.invalidFile }
     var after = stat()
     guard fstat(descriptor, &after) == 0, before.st_size == after.st_size,
           before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec,
           before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec,
           before.st_ctimespec.tv_sec == after.st_ctimespec.tv_sec,
           before.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec else { throw SourceCheckMetadataError.invalidFile }
-    return spectrum.columns
+    return SourceCheckSpectrumMeasurement(columns: firstChannelSpectrum.columns, sampleRate: Double(sampleRate), displayColumns: spectrum.columns)
 }
 
 @MainActor
 final class SystemSourceCheckMediaFilePicker: SourceCheckMediaFilePicking {
+    static func contentType(forExtension fileExtension: String) -> UTType? {
+        SourceCheckSupportedMedia.contentType(forExtension: fileExtension)
+    }
+
     static var allowedContentTypes: [UTType] {
-        SourceCheckSupportedMedia.extensions.sorted().compactMap { UTType(filenameExtension: $0) }
+        SourceCheckSupportedMedia.extensions.sorted().compactMap(contentType(forExtension:))
     }
 
     func chooseFile() -> URL? {
@@ -300,7 +336,7 @@ final class SystemSourceCheckMediaBookmarkAccess: SourceCheckMediaBookmarkAccess
     func createReadOnlyBookmark(for url: URL) throws -> Data {
         do {
             return try url.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess], includingResourceValuesForKeys: nil, relativeTo: nil)
-        } catch { throw SourceCheckMediaAuthorizationError.unavailable }
+        } catch { throw SourceCheckMediaAuthorizationError.systemDiagnostic(error) }
     }
 
     func createBookmark(for url: URL) throws -> Data {
@@ -320,8 +356,17 @@ enum SourceCheckMediaAuthorizationError: Error, Equatable {
     case cancelled
     case invalidFolder
     case invalidFile
+    case duplicateFile(SourceCheckAuthorizedMediaSummary)
     case unauthorized
     case unavailable
+    case systemFailure(domain: String, code: Int)
+
+    static func systemDiagnostic(_ error: Error) -> Self {
+        let underlying = error as NSError
+        let allowedDomains = [NSCocoaErrorDomain, NSPOSIXErrorDomain, NSOSStatusErrorDomain, NSURLErrorDomain]
+        let domain = allowedDomains.contains(underlying.domain) ? underlying.domain : "SystemError"
+        return .systemFailure(domain: domain, code: underlying.code)
+    }
 }
 
 struct SourceCheckFileMetadata: Equatable {
@@ -374,16 +419,17 @@ final class SourceCheckStreamingSpectrum {
     private let hop: Int
     private let limit: Int
     private let channels: Int
+    private let firstChannelOnly: Bool
     private var pending: [Float] = []
     private(set) var columns: [[Float]] = []
 
-    init(fftSize: Int, hopSize: Int, maxColumns: Int, channels: Int) throws {
+    init(fftSize: Int, hopSize: Int, maxColumns: Int, channels: Int, firstChannelOnly: Bool = false) throws {
         guard (64...4096).contains(fftSize), fftSize.nonzeroBitCount == 1,
               (1...fftSize).contains(hopSize), (1...4096).contains(maxColumns),
               (1...8).contains(channels), fftSize * maxColumns <= 4_194_304 else {
             throw SourceCheckMetadataError.unavailable
         }
-        size = fftSize; hop = hopSize; limit = maxColumns; self.channels = channels
+        size = fftSize; hop = hopSize; limit = maxColumns; self.channels = channels; self.firstChannelOnly = firstChannelOnly
     }
 
     func append(_ interleaved: [Float], isCancelled: () -> Bool = { false }) throws {
@@ -396,7 +442,11 @@ final class SourceCheckStreamingSpectrum {
             for channel in 0..<channels {
                 let value = interleaved[frame + channel]
                 guard value.isFinite else { throw SourceCheckMetadataError.invalidFile }
-                sample += value / Float(channels)
+                if firstChannelOnly {
+                    if channel == 0 { sample = value }
+                } else {
+                    sample += value / Float(channels)
+                }
             }
             pending.append(sample)
             if pending.count == size {
@@ -431,7 +481,11 @@ final class SourceCheckStreamingSpectrum {
             }
             length *= 2
         }
-        return (0...(size / 2)).map { Float(hypot(real[$0], imag[$0]) / Double(size)) }
+        // Display the windowed two-sided FFT magnitude, without coherent-gain
+        // compensation or doubling the interior bins.
+        return (0...(size / 2)).map { bin in
+            Float(hypot(real[bin], imag[bin]) / Double(size))
+        }
     }
 }
 
@@ -489,6 +543,7 @@ final class SourceCheckMediaFolderAuthorizationService: SourceCheckFolderAuthori
     private let folderPicker: SourceCheckMediaFolderPicking
     private let bookmarkAccess: SourceCheckMediaBookmarkAccessing
     private let defaults: UserDefaults
+    private var pendingDuplicate: (identity: String, summary: SourceCheckAuthorizedMediaSummary)?
 
     init(
         folderPicker: SourceCheckMediaFolderPicking? = nil,
@@ -530,19 +585,68 @@ final class SourceCheckMediaFolderAuthorizationService: SourceCheckFolderAuthori
             guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
                 throw SourceCheckMediaAuthorizationError.invalidFile
             }
+            let identity = Self.canonicalFileIdentity(url, extension: url.pathExtension)
+            if let existing = storedAuthorizedMediaByIdentity()[identity] {
+                pendingDuplicate = (identity, existing)
+                throw SourceCheckMediaAuthorizationError.duplicateFile(existing)
+            }
+            pendingDuplicate = nil
             let record = StoredFile(id: UUID().uuidString.lowercased(), bookmark: try bookmarkAccess.createReadOnlyBookmark(for: url), name: url.deletingPathExtension().lastPathComponent)
             var records = loadStoredFiles()
             records.append(record)
             defaults.set(try PropertyListEncoder().encode(records), forKey: Self.fileStorageKey)
             return SourceCheckAuthorizedMediaSummary(id: record.id, name: record.name)
         } catch let error as SourceCheckMediaAuthorizationError { throw error }
-        catch { throw SourceCheckMediaAuthorizationError.unavailable }
+        catch { throw SourceCheckMediaAuthorizationError.systemDiagnostic(error) }
+    }
+
+    func confirmReplacement(of existing: SourceCheckAuthorizedMediaSummary) throws -> SourceCheckAuthorizedMediaSummary {
+        guard let pendingDuplicate,
+              pendingDuplicate.summary == existing,
+              storedAuthorizedMediaByIdentity()[pendingDuplicate.identity]?.id == existing.id else {
+            throw SourceCheckMediaAuthorizationError.unavailable
+        }
+        self.pendingDuplicate = nil
+        return existing
     }
 
     private func loadStoredFiles() -> [StoredFile] {
         guard let data = defaults.data(forKey: Self.fileStorageKey),
               let records = try? PropertyListDecoder().decode([StoredFile].self, from: data) else { return [] }
         return records
+    }
+
+    private func storedAuthorizedMediaByIdentity() -> [String: SourceCheckAuthorizedMediaSummary] {
+        var mediaByIdentity: [String: SourceCheckAuthorizedMediaSummary] = [:]
+        for record in loadStoredFiles() {
+            guard let url = try? bookmarkAccess.resolveBookmark(record.bookmark), Self.isRegularFile(at: url) else { continue }
+            mediaByIdentity[Self.canonicalFileIdentity(url, extension: url.pathExtension)] = SourceCheckAuthorizedMediaSummary(id: record.id, name: record.name)
+        }
+        for record in loadStoredMedia() {
+            let name = record.relativePath
+            guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.utf8.contains(0),
+                  let folderURL = try? bookmarkAccess.resolveBookmark(record.folderBookmark) else { continue }
+            let url = folderURL.appendingPathComponent(name, isDirectory: false)
+            guard Self.isRegularFile(at: url) else { continue }
+            let identity = Self.canonicalFileIdentity(url, extension: url.pathExtension)
+            if mediaByIdentity[identity] == nil {
+                mediaByIdentity[identity] = SourceCheckAuthorizedMediaSummary(id: record.id, name: record.name)
+            }
+        }
+        return mediaByIdentity
+    }
+
+    private static func canonicalFileIdentity(_ url: URL) -> String {
+        url.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    private static func canonicalFileIdentity(_ url: URL, extension fileExtension: String) -> String {
+        "\(canonicalFileIdentity(url))|\(fileExtension.lowercased())"
+    }
+
+    private static func isRegularFile(at url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
     }
 
     private func fileMetadata(_ record: StoredFile) throws -> SourceCheckFileMetadata {
@@ -725,6 +829,11 @@ final class SourceCheckMediaFolderAuthorizationService: SourceCheckFolderAuthori
     }
 
     func analyzeFLAC(for id: String) async throws -> [[Float]] {
+        try await analyzeFLACWithFormat(for: id).displayColumns
+    }
+
+    func analyzeFLACWithFormat(for id: String) async throws -> SourceCheckSpectrumMeasurement {
+        try Task.checkCancellation()
         let (descriptor, url) = try openAuthorizedDescriptor(for: id)
         defer {
             close(descriptor)
@@ -733,11 +842,13 @@ final class SourceCheckMediaFolderAuthorizationService: SourceCheckFolderAuthori
         let worker = Task.detached(priority: .userInitiated) {
             try sourceCheckAnalyzeFLACDescriptor(descriptor, maximumFrames: 100_000_000)
         }
-        return try await withTaskCancellationHandler {
+        let columns = try await withTaskCancellationHandler {
             try await worker.value
         } onCancel: {
             worker.cancel()
         }
+        try Task.checkCancellation()
+        return columns
     }
 
     func flacStreamInfo(for id: String) throws -> SourceCheckFLACStreamInfo {
@@ -913,7 +1024,10 @@ final class SourceCheckMediaFolderAuthorizationService: SourceCheckFolderAuthori
         }
 
         var records = loadStoredMedia()
-        let summaries = candidates.map { fileURL in
+        var knownIdentities = Set(storedAuthorizedMediaByIdentity().keys)
+        let summaries = candidates.compactMap { fileURL -> SourceCheckAuthorizedMediaSummary? in
+            let identity = Self.canonicalFileIdentity(fileURL, extension: fileURL.pathExtension)
+            guard knownIdentities.insert(identity).inserted else { return nil }
             let id = UUID().uuidString.lowercased()
             let name = fileURL.deletingPathExtension().lastPathComponent
             records.append(StoredMedia(id: id, folderBookmark: bookmark, relativePath: fileURL.lastPathComponent, name: name))

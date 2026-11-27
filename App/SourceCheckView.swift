@@ -103,6 +103,7 @@ struct SourceCheckStateStore {
     private(set) var selectedMetadataError: SourceCheckMetadataError?
     private(set) var selectedFLACStreamInfo: SourceCheckFLACStreamInfo?
     private(set) var selectedFLACStreamError: SourceCheckMetadataError?
+    private(set) var selectedSpectrumMeasurement: SourceCheckSpectrumMeasurement?
     private(set) var selectedSpectrumColumns: [[Float]]?
     private(set) var selectedSpectrumError: SourceCheckMetadataError?
     private(set) var isAnalyzingSelectedMedia = false
@@ -122,9 +123,9 @@ struct SourceCheckStateStore {
         return "Demo sintética · \(track.codec) · \(track.bitDepth) · \(track.sampleRate) · \(track.channels) · \(track.duration)"
     }
 
-    func visibleSyntheticTracks() -> [DemoTrack] {
+    func visibleSyntheticTracks(qualityFilter: SourceCheckQualityFilter = .all) -> [DemoTrack] {
         SourceCheckDemoLibrary.tracks.filter { track in
-            selectedSyntheticFolder.contains(trackFolder: track.folder) && (searchQuery.isEmpty || "\(track.id) \(track.artist) \(track.album)".localizedCaseInsensitiveContains(searchQuery))
+            qualityFilter.includes(track.quality) && selectedSyntheticFolder.contains(trackFolder: track.folder) && (searchQuery.isEmpty || "\(track.id) \(track.artist) \(track.album)".localizedCaseInsensitiveContains(searchQuery))
         }
     }
 
@@ -136,6 +137,7 @@ struct SourceCheckStateStore {
         selectedMetadataError = nil
         selectedFLACStreamInfo = nil
         selectedFLACStreamError = nil
+        selectedSpectrumMeasurement = nil
         selectedSpectrumColumns = nil
         selectedSpectrumError = nil
         isAnalyzingSelectedMedia = false
@@ -181,6 +183,27 @@ struct SourceCheckStateStore {
             selectedMetadataError = nil
             selectedFLACStreamInfo = nil
             selectedFLACStreamError = nil
+            selectedSpectrumMeasurement = nil
+            selectedSpectrumColumns = nil
+            selectedSpectrumError = nil
+            isAnalyzingSelectedMedia = false
+            spectrumRequest = nil
+        }
+    }
+
+    mutating func replaceAuthorizedMedia(_ media: SourceCheckAuthorizedMediaSummary) {
+        if let index = authorizedMedia.firstIndex(where: { $0.id == media.id }) {
+            authorizedMedia[index] = media
+        } else {
+            authorizedMedia.append(media)
+        }
+        authorizedMediaFacts.removeValue(forKey: media.id)
+        if selectedAuthorizedMediaID == media.id {
+            selectedMetadata = nil
+            selectedMetadataError = nil
+            selectedFLACStreamInfo = nil
+            selectedFLACStreamError = nil
+            selectedSpectrumMeasurement = nil
             selectedSpectrumColumns = nil
             selectedSpectrumError = nil
             isAnalyzingSelectedMedia = false
@@ -229,6 +252,7 @@ struct SourceCheckStateStore {
         selectedMetadataError = nil
         selectedFLACStreamInfo = nil
         selectedFLACStreamError = nil
+        selectedSpectrumMeasurement = nil
         selectedSpectrumColumns = nil
         selectedSpectrumError = nil
         isAnalyzingSelectedMedia = false
@@ -251,6 +275,19 @@ struct SourceCheckStateStore {
         return true
     }
 
+    @discardableResult
+    mutating func finishMeasuredSpectrumRequest(_ result: Result<SourceCheckSpectrumMeasurement, SourceCheckMetadataError>, for id: String, request: UUID) -> Bool {
+        guard spectrumRequest == request, selectedAuthorizedMediaID == id else { return false }
+        switch result {
+        case .success(let measurement):
+            guard finishSpectrumRequest(.success(measurement.displayColumns), for: id, request: request) else { return false }
+            selectedSpectrumMeasurement = measurement
+        case .failure(let error):
+            return finishSpectrumRequest(.failure(error), for: id, request: request)
+        }
+        return true
+    }
+
     mutating func cancelSpectrumRequest(for id: String, request: UUID) {
         guard spectrumRequest == request, selectedAuthorizedMediaID == id else { return }
         spectrumRequest = nil
@@ -259,6 +296,7 @@ struct SourceCheckStateStore {
 
     mutating func beginSpectrumAnalysis(for id: String) {
         guard selectedAuthorizedMediaID == id, selectedAuthorizedMedia != nil else { return }
+        selectedSpectrumMeasurement = nil
         selectedSpectrumColumns = nil
         selectedSpectrumError = nil
         isAnalyzingSelectedMedia = true
@@ -266,6 +304,7 @@ struct SourceCheckStateStore {
 
     mutating func cancelSpectrumAnalysis(for id: String) {
         guard selectedAuthorizedMediaID == id else { return }
+        selectedSpectrumMeasurement = nil
         selectedSpectrumColumns = nil
         selectedSpectrumError = nil
         isAnalyzingSelectedMedia = false
@@ -274,6 +313,7 @@ struct SourceCheckStateStore {
     mutating func recordSpectrum(_ result: Result<[[Float]], SourceCheckMetadataError>, for id: String) {
         guard selectedAuthorizedMediaID == id, selectedAuthorizedMedia != nil else { return }
         isAnalyzingSelectedMedia = false
+        selectedSpectrumMeasurement = nil
         switch result {
         case .success(let columns): selectedSpectrumColumns = columns; selectedSpectrumError = nil
         case .failure(let error): selectedSpectrumColumns = nil; selectedSpectrumError = error
@@ -296,9 +336,14 @@ struct SourceCheckStateStore {
         }
     }
 
-    func visibleAuthorizedMedia() -> [SourceCheckAuthorizedMediaSummary] {
+    func visibleAuthorizedMedia(qualityFilter: SourceCheckQualityFilter = .all) -> [SourceCheckAuthorizedMediaSummary] {
+        guard qualityFilter.includesUnanalysed else { return [] }
         guard !searchQuery.isEmpty else { return authorizedMedia }
         return authorizedMedia.filter { $0.name.localizedCaseInsensitiveContains(searchQuery) }
+    }
+
+    func libraryHeaderCounts(qualityFilter: SourceCheckQualityFilter) -> String {
+        "\(visibleAuthorizedMedia(qualityFilter: qualityFilter).count) autorizadas · \(visibleSyntheticTracks(qualityFilter: qualityFilter).count) demo"
     }
 
     func makeSnapshot() throws -> SourceCheckStateSnapshot {
@@ -339,6 +384,8 @@ struct SourceCheckAuthorizedMediaDisplayFacts: Equatable {
 final class SourceCheckStateOwner: ObservableObject {
     @Published private(set) var stateStore = SourceCheckStateStore()
     @Published private(set) var authorizationMessage: String?
+    @Published private(set) var pendingDuplicateFile: SourceCheckAuthorizedMediaSummary?
+    private var duplicateFileService: SourceCheckMediaFolderAuthorizationService?
     private var analysisTask: Task<Void, Never>?
     private var activeRequest: (id: String, token: UUID)?
 
@@ -368,11 +415,19 @@ final class SourceCheckStateOwner: ObservableObject {
         authorizationMessage = "Archivo autorizado; iniciando análisis FLAC."
         analysisTask = Task { @MainActor in
             do {
-                let columns: [[Float]]
-                if let analyze { columns = try await analyze(media.id) }
-                else { columns = try await service.analyzeFLAC(for: media.id) }
-                try Task.checkCancellation()
-                self.finishAnalysis(.success(columns), id: media.id, request: request)
+                if let analyze {
+                    let columns = try await analyze(media.id)
+                    try Task.checkCancellation()
+                    self.finishAnalysis(.success(columns), id: media.id, request: request)
+                } else {
+                    let measurement = try await service.analyzeFLACWithFormat(for: media.id)
+                    try Task.checkCancellation()
+                    var updated = self.stateStore
+                    guard updated.finishMeasuredSpectrumRequest(.success(measurement), for: media.id, request: request) else { return }
+                    self.stateStore = updated
+                    self.activeRequest = nil
+                    self.authorizationMessage = "Espectrograma calculado desde el FLAC seleccionado."
+                }
             } catch is CancellationError {
                 var updated = self.stateStore
                 updated.cancelSpectrumRequest(for: media.id, request: request)
@@ -415,17 +470,41 @@ final class SourceCheckStateOwner: ObservableObject {
     }
 
     @MainActor
-    func authorizeIndividualFile(using service: SourceCheckMediaFolderAuthorizationService) {
+    func authorizeIndividualFile(
+        using service: SourceCheckMediaFolderAuthorizationService,
+        replacingExisting: SourceCheckAuthorizedMediaSummary? = nil
+    ) {
         do {
-            let media = try service.authorizeFile()
+            if replacingExisting != nil {
+                analysisTask?.cancel()
+                analysisTask = nil
+                activeRequest = nil
+            }
             var state = stateStore
-            state.recordAuthorizedMedia(state.authorizedMedia.filter { $0.id != media.id } + [media])
+            try SourceCheckIndividualSelection.authorize(using: service, state: &state, replacingExisting: replacingExisting)
             state.scanAuthorizedMedia(using: service)
             stateStore = state
-            selectAuthorizedMedia(media, using: service)
+            if let media = state.selectedAuthorizedMedia { selectAuthorizedMedia(media, using: service) }
+        } catch SourceCheckMediaAuthorizationError.duplicateFile(let existing) {
+            pendingDuplicateFile = existing
+            duplicateFileService = service
+            authorizationMessage = nil
         } catch let error as SourceCheckMediaAuthorizationError {
             authorizationMessage = SourceCheckIndividualSelection.message(for: error)
         } catch { authorizationMessage = "La autorización no está disponible." }
+    }
+
+    @MainActor
+    func cancelDuplicateFileConfirmation() {
+        pendingDuplicateFile = nil
+        duplicateFileService = nil
+    }
+
+    @MainActor
+    func confirmDuplicateFileReplacement() {
+        guard let existing = pendingDuplicateFile, let service = duplicateFileService else { return }
+        cancelDuplicateFileConfirmation()
+        authorizeIndividualFile(using: service, replacingExisting: existing)
     }
 
     func selectMode(_ mode: SourceCheckMode) {
@@ -712,7 +791,7 @@ struct SourceCheckView: View {
                         spectrumColumns: stateStore.selectedSpectrumColumns,
                         analyzing: stateStore.isAnalyzingSelectedMedia,
                         analysisError: stateStore.selectedSpectrumError,
-                        sampleRateHz: stateStore.selectedFLACStreamInfo.map { Double($0.sampleRate) },
+                        sampleRateHz: stateStore.selectedSpectrumMeasurement?.sampleRate,
                         durationSeconds: stateStore.selectedFLACStreamInfo.map { Double($0.totalSamples) / Double($0.sampleRate) },
                         onCancel: { stateOwner.cancelAnalysis() }
                         ))
@@ -725,15 +804,34 @@ struct SourceCheckView: View {
         }
         .background(Color(red: 0.055, green: 0.071, blue: 0.09))
         .foregroundStyle(Color.white.opacity(0.92))
+        .alert("Archivo duplicado", isPresented: Binding(
+            get: { stateOwner.pendingDuplicateFile != nil },
+            set: { if !$0 { stateOwner.cancelDuplicateFileConfirmation() } }
+        )) {
+            Button("Cancelar", role: .cancel) { stateOwner.cancelDuplicateFileConfirmation() }
+            Button("Continuar", role: .destructive) { stateOwner.confirmDuplicateFileReplacement() }
+        } message: {
+            Text("Este archivo ya existe. Si eliges continuar, se reemplazará la entrada existente y se perderán los cambios y el análisis.")
+        }
         .onDisappear { stateOwner.cancelAnalysis() }
     }
 }
 
 @MainActor
 enum SourceCheckIndividualSelection {
-    static func authorize(using service: SourceCheckMediaFolderAuthorizationService, state: inout SourceCheckStateStore) throws {
-        let media = try service.authorizeFile()
-        state.recordAuthorizedMedia(state.authorizedMedia + [media])
+    static func authorize(
+        using service: SourceCheckMediaFolderAuthorizationService,
+        state: inout SourceCheckStateStore,
+        replacingExisting: SourceCheckAuthorizedMediaSummary? = nil
+    ) throws {
+        let media: SourceCheckAuthorizedMediaSummary
+        if let replacingExisting {
+            media = try service.confirmReplacement(of: replacingExisting)
+            state.replaceAuthorizedMedia(media)
+        } else {
+            media = try service.authorizeFile()
+            state.recordAuthorizedMedia(state.authorizedMedia + [media])
+        }
         select(media, using: service, state: &state)
     }
 
@@ -751,8 +849,10 @@ enum SourceCheckIndividualSelection {
         switch error {
         case .cancelled: "Autorización cancelada."
         case .invalidFile, .invalidFolder: "Selecciona un archivo de audio compatible."
+        case .duplicateFile: "El archivo ya está en la biblioteca."
         case .unauthorized: "No se pudo obtener acceso al archivo."
         case .unavailable: "La autorización no está disponible."
+        case .systemFailure(let domain, let code): "La autorización no está disponible (\(domain): \(code))."
         }
     }
 }
@@ -821,55 +921,123 @@ private struct SourceCheckSpekView: View {
 
 }
 
+enum SourceCheckSpectrumPalette {
+    struct RGB: Equatable {
+        let red: Double
+        let green: Double
+        let blue: Double
+    }
+
+    // Empirical samples from the installed Spek 0.8.5 legend at 10 dB intervals.
+    // Linear interpolation keeps the mapping continuous between measured levels.
+    private static let referenceRGB: [(Double, Double, Double)] = [
+        (7, 0, 8), (51, 0, 127), (40, 0, 252), (1, 28, 255),
+        (1, 131, 255), (2, 254, 255), (12, 255, 5), (80, 253, 1),
+        (161, 254, 1), (247, 254, 2), (255, 163, 2), (254, 76, 0), (253, 0, 6)
+    ]
+
+    static func displayLevel(decibels: Double) -> Double {
+        let decibels = decibels.isFinite ? decibels : -120
+        return (max(-120, min(0, decibels)) + 120) / 120
+    }
+
+    static func color(decibels: Double) -> RGB {
+        let position = displayLevel(decibels: decibels) * Double(referenceRGB.count - 1)
+        let lower = min(Int(position), referenceRGB.count - 1)
+        let upper = min(lower + 1, referenceRGB.count - 1)
+        let fraction = position - Double(lower)
+        let a = referenceRGB[lower], b = referenceRGB[upper]
+        // Display-only brightness; measured dB levels and palette positions are unchanged.
+        func interpolate(_ x: Double, _ y: Double) -> Double {
+            min(1, (x + (y - x) * fraction) / 255 * 1.06)
+        }
+        return RGB(red: interpolate(a.0, b.0), green: interpolate(a.1, b.1), blue: interpolate(a.2, b.2))
+    }
+
+    static func color(magnitude: Float) -> RGB {
+        guard magnitude.isFinite, magnitude > 0 else { return color(decibels: -120) }
+        return color(decibels: 20 * log10(Double(magnitude)))
+    }
+
+    struct Sample: Equatable {
+        let rgb: RGB
+        let opacity: Double
+    }
+
+    static let background = Color.black
+
+    static func sample(decibels: Double) -> Sample {
+        Sample(rgb: color(decibels: decibels),
+               opacity: 1)
+    }
+
+    static func legendDecibels(position: Double) -> Double {
+        -120 + max(0, min(1, position)) * 120
+    }
+
+    static func legendSample(position: Double) -> Sample {
+        sample(decibels: legendDecibels(position: position))
+    }
+
+    static func swiftUIColor(_ sample: Sample) -> Color {
+        Color(red: sample.rgb.red, green: sample.rgb.green, blue: sample.rgb.blue)
+            .opacity(sample.opacity)
+    }
+
+}
+
+enum SourceCheckSpectrumDisplay {
+    static func decibelColumns(_ columns: [[Float]], maxColumns: Int) -> [[Double]] {
+        guard !columns.isEmpty, maxColumns > 0, let bins = columns.first?.count, bins > 0,
+              columns.allSatisfy({ $0.count == bins }) else { return [] }
+        let count = min(columns.count, maxColumns)
+        return (0..<count).map { index in
+            let start = index * columns.count / count
+            let end = (index + 1) * columns.count / count
+            var sums = [Double](repeating: 0, count: bins)
+            for column in columns[start..<end] {
+                for bin in 0..<bins {
+                    let magnitude = column[bin]
+                    let db = magnitude.isFinite && magnitude > 0 ? 20 * log10(Double(magnitude)) : -120
+                    sums[bin] += max(-120, db)
+                }
+            }
+            return sums.map { $0 / Double(end - start) }
+        }
+    }
+}
+
 private struct SourceCheckRealSpectrumView: View {
+    @Environment(\.displayScale) private var displayScale
     let columns: [[Float]]
     let sampleRateHz: Double?
     let durationSeconds: Double?
 
-    private let palette: [Color] = [
-        Color(red: 24/255, green: 8/255, blue: 66/255),
-        Color(red: 52/255, green: 14/255, blue: 137/255),
-        Color(red: 75/255, green: 25/255, blue: 211/255),
-        Color(red: 19/255, green: 78/255, blue: 235/255),
-        Color(red: 0/255, green: 188/255, blue: 245/255),
-        Color(red: 0/255, green: 232/255, blue: 211/255),
-        Color(red: 20/255, green: 235/255, blue: 40/255),
-        Color(red: 132/255, green: 245/255, blue: 0/255),
-        Color(red: 238/255, green: 245/255, blue: 0/255),
-        Color(red: 255/255, green: 171/255, blue: 0/255),
-        Color(red: 255/255, green: 56/255, blue: 0/255),
-        Color(red: 255/255, green: 0/255, blue: 0/255)
-    ]
-
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("Espectro calculado a partir de muestras FLAC · \(columns.count) ventanas · \(durationLabel)")
+            Text("Espectro FLAC · \(columns.count) ventanas · \(durationLabel) · color: nivel FFT medido")
                 .font(.system(size: 10, design: .monospaced)).foregroundStyle(.white.opacity(0.7))
             HStack(spacing: 5) {
                 frequencyScale
                     .font(.system(size: 9, design: .monospaced)).foregroundStyle(.white.opacity(0.7))
                 Canvas { context, size in
-                    guard let bins = columns.first?.count, bins > 0, !columns.isEmpty else { return }
-                    let cellWidth = size.width / CGFloat(columns.count)
+                    let pixelColumns = max(1, Int((size.width * displayScale).rounded(.down)))
+                    let displayed = SourceCheckSpectrumDisplay.decibelColumns(columns, maxColumns: pixelColumns)
+                    guard let bins = displayed.first?.count, bins > 0 else { return }
+                    let cellWidth = size.width / CGFloat(displayed.count)
                     let cellHeight = size.height / CGFloat(bins)
-                    for (x, column) in columns.enumerated() {
-                        for (bin, magnitude) in column.enumerated() {
-                            guard magnitude.isFinite, magnitude > 0 else { continue }
-                            // Spek's display is calibrated more brightly than the raw
-                            // normalized FFT magnitudes. Keep the data unchanged and
-                            // apply the gain only to the color mapping.
-                            let displayGainDB = 12.0
-                            let decibels = max(-120, min(0, 20 * log10(Double(magnitude)) + displayGainDB))
-                            let level = (decibels + 120) / 120
-                            let colorIndex = min(palette.count - 1, Int(level * Double(palette.count)))
+                    for (x, column) in displayed.enumerated() {
+                        for (bin, decibels) in column.enumerated() {
+                            let color = SourceCheckSpectrumPalette.swiftUIColor(
+                                SourceCheckSpectrumPalette.sample(decibels: decibels))
                             let y = CGFloat(bins - 1 - bin) * cellHeight
                             context.fill(Path(CGRect(x: CGFloat(x) * cellWidth, y: y,
-                                width: cellWidth + 0.25, height: cellHeight + 0.25)),
-                                with: .color(palette[colorIndex].opacity(0.62 + level * 0.38)))
+                                width: cellWidth, height: cellHeight + 0.25)),
+                                with: .color(color))
                         }
                     }
                 }
-                .background(Color.black)
+                .background(SourceCheckSpectrumPalette.background)
                 .accessibilityLabel("Espectrograma real calculado con muestras decodificadas del archivo FLAC seleccionado")
                 decibelScale
             }
@@ -958,12 +1126,18 @@ private struct SourceCheckRealSpectrumView: View {
                     if value > -120 { Spacer(minLength: 0) }
                 }
             }
-            RoundedRectangle(cornerRadius: 2)
-                .fill(LinearGradient(
-                    colors: palette.reversed(),
-                    startPoint: .top,
-                    endPoint: .bottom
-                ))
+            Canvas { context, size in
+                let rows = max(1, Int(ceil(size.height)))
+                for row in 0..<rows {
+                    let position = 1 - (Double(row) + 0.5) / Double(rows)
+                    let sample = SourceCheckSpectrumPalette.legendSample(position: position)
+                    let top = size.height * CGFloat(row) / CGFloat(rows)
+                    let bottom = size.height * CGFloat(row + 1) / CGFloat(rows)
+                    context.fill(Path(CGRect(x: 0, y: top, width: size.width, height: bottom - top)),
+                                 with: .color(SourceCheckSpectrumPalette.swiftUIColor(sample)))
+                }
+            }
+                .background(SourceCheckSpectrumPalette.background)
                 .frame(width: 9)
                 .padding(.bottom, 15)
         }
@@ -971,7 +1145,7 @@ private struct SourceCheckRealSpectrumView: View {
         .foregroundStyle(.white.opacity(0.7))
         .padding(.bottom, 15)
         .frame(width: 54)
-        .accessibilityLabel("Nivel de 0 a −120 dB con escala de color")
+        .accessibilityLabel("Nivel FFT medido de 0 a −120 dB")
     }
 
     private func formatFrequency(_ frequencyHz: Double) -> String {
@@ -1229,13 +1403,45 @@ enum DemoQuality: String, CaseIterable {
     }
 }
 
-private enum DemoQualityFilter: String, CaseIterable, Identifiable {
+enum SourceCheckQualityFilter: String, CaseIterable, Identifiable {
     case all = "Todos"
     case healthy = "Correcto"
     case review = "Revisar"
     case poor = "Deficiente"
+    case unanalysed = "Sin analizar"
+
+    static let handOrder: [Self] = [.poor, .review, .healthy, .all, .unanalysed]
 
     var id: Self { self }
+    var includesUnanalysed: Bool { self == .all || self == .unanalysed }
+    var handSymbol: String {
+        switch self {
+        case .poor: "hand.thumbsdown.fill"
+        case .review: "hand.point.up.fill"
+        case .healthy: "hand.thumbsup.fill"
+        case .all: "hand.raised.fill"
+        case .unanalysed: "questionmark.circle"
+        }
+    }
+    var handColor: Color {
+        switch self {
+        case .poor: .red
+        case .review: .yellow
+        case .healthy: .green
+        case .all: .orange
+        case .unanalysed: .secondary
+        }
+    }
+    var handDescription: String {
+        switch self {
+        case .poor: "Muestra las pistas clasificadas como deficientes."
+        case .review: "Muestra las pistas clasificadas para revisar."
+        case .healthy: "Muestra las pistas clasificadas como correctas."
+        case .all: "Muestra todas las pistas, incluidas las que no se han analizado."
+        case .unanalysed: "Muestra los archivos sin una clasificación de calidad."
+        }
+    }
+    func isSelected(in selection: Self) -> Bool { self == selection }
 
     func includes(_ quality: DemoQuality) -> Bool {
         self == .all || rawValue == quality.rawValue
@@ -1296,30 +1502,45 @@ enum SourceCheckDemoLibrary {
 
 }
 
+struct SourceCheckBandPresentation {
+    let measurement: SourceCheckSpectrumMeasurement
+    var value: String {
+        guard let power = measurement.bandPower else { return "No disponible" }
+        guard power > 0 else { return "Silencio" }
+        return String(format: "%.1f dBFS", 10 * log10(power))
+    }
+}
+
 struct SourceCheckFakinView: View {
     @ObservedObject private var stateOwner: SourceCheckStateOwner
     private var stateStore: SourceCheckStateStore {
         get { stateOwner.stateStore }
         nonmutating set { stateOwner.replaceStateStore(newValue) }
     }
-    @State private var qualityFilter = DemoQualityFilter.all
+    @State private var qualityFilter = SourceCheckQualityFilter.all
     @State private var columnWidths = SourceCheckColumnWidths()
     @State private var resizingColumn: SourceCheckColumn?
     @State private var resizeOriginWidth = 0.0
     @State private var authorizationMessage: String?
+    @State private var duplicateFileConfirmation: SourceCheckAuthorizedMediaSummary?
+    @FocusState private var focusedRowID: String?
+    @FocusState private var focusedQualityFilter: SourceCheckQualityFilter?
     private let folderAuthorizer: any SourceCheckFolderAuthorizing
+    private let fileAuthorizer: SourceCheckMediaFolderAuthorizationService
 
     init(
         stateOwner: SourceCheckStateOwner,
-        folderAuthorizer: (any SourceCheckFolderAuthorizing)? = nil
+        folderAuthorizer: (any SourceCheckFolderAuthorizing)? = nil,
+        fileAuthorizer: SourceCheckMediaFolderAuthorizationService? = nil
     ) {
         self.stateOwner = stateOwner
         self.folderAuthorizer = folderAuthorizer ?? SourceCheckMediaFolderAuthorizationService()
+        self.fileAuthorizer = fileAuthorizer ?? SourceCheckMediaFolderAuthorizationService()
     }
 
 
     private var visibleTracks: [DemoTrack] {
-        stateStore.visibleSyntheticTracks().filter { qualityFilter.includes($0.quality) }
+        stateStore.visibleSyntheticTracks(qualityFilter: qualityFilter)
     }
 
     var body: some View {
@@ -1333,7 +1554,18 @@ struct SourceCheckFakinView: View {
                 Spacer()
                 Button("Importar archivos") {
                     authorizationMessage = nil
-                    stateOwner.authorizeIndividualFile()
+                    do {
+                        let media = try fileAuthorizer.authorizeFile()
+                        stateOwner.recordAuthorizedMedia(stateOwner.stateStore.authorizedMedia + [media])
+                        stateOwner.scanAuthorizedMedia(using: fileAuthorizer)
+                        stateOwner.selectAuthorizedMedia(media, using: fileAuthorizer)
+                    } catch SourceCheckMediaAuthorizationError.duplicateFile(let existing) {
+                        duplicateFileConfirmation = existing
+                    } catch let error as SourceCheckMediaAuthorizationError {
+                        authorizationMessage = SourceCheckIndividualSelection.message(for: error)
+                    } catch {
+                        authorizationMessage = "La autorización no está disponible."
+                    }
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Color(red: 0.11, green: 0.58, blue: 0.78))
@@ -1352,8 +1584,10 @@ struct SourceCheckFakinView: View {
                         authorizationMessage = switch error {
                         case .cancelled: "Autorización cancelada."
                         case .invalidFolder, .invalidFile: "La selección no es una carpeta válida."
+                        case .duplicateFile: "El archivo ya está en la biblioteca."
                         case .unauthorized: "No se pudo obtener acceso a la carpeta."
                         case .unavailable: "La autorización no está disponible."
+                        case .systemFailure(let domain, let code): "La autorización no está disponible (\(domain): \(code))."
                         }
                     } catch {
                         authorizationMessage = "La autorización no está disponible."
@@ -1364,6 +1598,7 @@ struct SourceCheckFakinView: View {
             }
             .padding(8)
             .background(Color.white.opacity(0.07))
+            handFilters
             header
                 .padding(10)
             HStack(spacing: 12) {
@@ -1379,6 +1614,7 @@ struct SourceCheckFakinView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.cyan.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
 
+            bandMeasurement
             HStack(spacing: 0) {
                 libraryTable
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1387,6 +1623,82 @@ struct SourceCheckFakinView: View {
         }
         .padding(0)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .alert("Archivo duplicado", isPresented: Binding(
+            get: { duplicateFileConfirmation != nil },
+            set: { if !$0 { duplicateFileConfirmation = nil } }
+        )) {
+            Button("Cancelar", role: .cancel) { duplicateFileConfirmation = nil }
+            Button("Continuar", role: .destructive) {
+                let existing = duplicateFileConfirmation
+                duplicateFileConfirmation = nil
+                if let existing {
+                    stateOwner.authorizeIndividualFile(using: fileAuthorizer, replacingExisting: existing)
+                }
+            }
+        } message: {
+            Text("Este archivo ya existe. Si eliges continuar, se reemplazará la entrada existente y se perderán los cambios y el análisis.")
+        }
+    }
+
+    private var handFilters: some View {
+        HStack(spacing: 6) {
+            Text("Calidad:")
+                .font(.system(size: 11, weight: .medium))
+            ForEach(SourceCheckQualityFilter.handOrder) { filter in
+                Button {
+                    qualityFilter = filter
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: filter.handSymbol)
+                            .foregroundStyle(filter.handColor)
+                            .accessibilityHidden(true)
+                        Text(filter.rawValue)
+                        if filter.isSelected(in: qualityFilter) {
+                            Image(systemName: "checkmark")
+                                .accessibilityHidden(true)
+                        }
+                    }
+                }
+                .buttonStyle(.bordered)
+                .focused($focusedQualityFilter, equals: filter)
+                .overlay {
+                    if focusedQualityFilter == filter {
+                        RoundedRectangle(cornerRadius: 5)
+                            .strokeBorder(Color.accentColor, lineWidth: 2)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .accessibilityLabel("Calidad: \(filter.rawValue)")
+                .accessibilityValue(filter.isSelected(in: qualityFilter) ? "Seleccionado" : "No seleccionado")
+                .accessibilityAddTraits(filter.isSelected(in: qualityFilter) ? .isSelected : [])
+                .help(filter.handDescription)
+                .accessibilityHint(filter.handDescription)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(8)
+        .background(Color.white.opacity(0.07))
+    }
+
+    private var bandMeasurement: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Medición espectral · 19–20 kHz").font(.system(size: 12, weight: .semibold))
+            if stateStore.selectedAuthorizedMedia == nil {
+                Text("Selecciona un archivo FLAC autorizado para medirlo.")
+            } else if stateStore.isAnalyzingSelectedMedia {
+                Text("Analizando el archivo seleccionado…")
+            } else if let measurement = stateStore.selectedSpectrumMeasurement {
+                Text("\(SourceCheckBandPresentation(measurement: measurement).value) · \(measurement.windowCount) ventanas · canal 1 · \(Int(measurement.sampleRate)) Hz")
+                Text("Potencia media estimada de ventanas Hann muestreadas; no determina si el origen es sin pérdida.")
+            } else {
+                Text("Medición no disponible para el archivo seleccionado.")
+            }
+        }
+        .font(.system(size: 11))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
     }
 
     private var header: some View {
@@ -1405,7 +1717,7 @@ struct SourceCheckFakinView: View {
                 }
             }
             Spacer()
-            Text("\(stateStore.authorizedMedia.count) autorizadas · \(visibleTracks.count) demo")
+            Text(stateStore.libraryHeaderCounts(qualityFilter: qualityFilter))
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.58))
         }
@@ -1421,12 +1733,6 @@ struct SourceCheckFakinView: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 280)
                     .accessibilityLabel("Buscar pistas")
-                Picker("Estado de ejemplos", selection: $qualityFilter) {
-                    ForEach(DemoQualityFilter.allCases) { filter in
-                        Text(filter.rawValue).tag(filter)
-                    }
-                }
-                .frame(width: 150)
                 Spacer(minLength: 0)
             }
             .padding(10)
@@ -1435,14 +1741,14 @@ struct SourceCheckFakinView: View {
                 ScrollView(.horizontal) {
                     VStack(spacing: 0) {
                         columnHeaders
-                        ForEach(stateStore.visibleAuthorizedMedia(), id: \.id) { media in
+                        ForEach(stateStore.visibleAuthorizedMedia(qualityFilter: qualityFilter), id: \.id) { media in
                             authorizedMediaRow(media)
                         }
                         ForEach(visibleTracks) { track in
                             trackRow(track)
                         }
-                        if visibleTracks.isEmpty && stateStore.visibleAuthorizedMedia().isEmpty {
-                            Text("No hay pistas que coincidan con la búsqueda.")
+                        if visibleTracks.isEmpty && stateStore.visibleAuthorizedMedia(qualityFilter: qualityFilter).isEmpty {
+                            Text("No hay pistas que coincidan con la búsqueda y el filtro.")
                                 .font(.system(size: 12))
                                 .foregroundStyle(.white.opacity(0.55))
                                 .frame(width: totalTableWidth, height: 90, alignment: .center)
@@ -1457,6 +1763,8 @@ struct SourceCheckFakinView: View {
 
     private func authorizedMediaRow(_ media: SourceCheckAuthorizedMediaSummary) -> some View {
         let facts = stateStore.authorizedMediaFacts[media.id]
+        let rowID = "authorized-\(media.id)"
+        let isSelected = stateStore.selectedAuthorizedMediaID == media.id
         return Button {
             selectAuthorizedMedia(media, using: SourceCheckMediaFolderAuthorizationService())
         } label: {
@@ -1470,7 +1778,8 @@ struct SourceCheckFakinView: View {
                                 .lineLimit(1)
                                 .help(media.name)
                         } else if column == .status {
-                            Text(facts?.status ?? "Autorizado · sin analizar")
+                            Text("Calidad sin analizar")
+                                .help(facts?.status ?? "Autorizado")
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundStyle(.cyan.opacity(0.9))
                                 .lineLimit(1)
@@ -1488,11 +1797,20 @@ struct SourceCheckFakinView: View {
             }
             .frame(width: totalTableWidth, alignment: .leading)
             .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.055)).frame(height: 1) }
-            .modifier(SourceCheckRowHoverFeedback(isSelected: stateStore.selectedAuthorizedMediaID == media.id))
+            .modifier(SourceCheckRowHoverFeedback(isSelected: isSelected))
+            .overlay {
+                if focusedRowID == rowID {
+                    Rectangle().stroke(Color.cyan.opacity(0.95), lineWidth: 1.5)
+                        .padding(1)
+                        .accessibilityHidden(true)
+                }
+            }
         }
-        .buttonStyle(.plain)
+        .contentShape(Rectangle())
+        .buttonStyle(SourceCheckPressFeedbackStyle())
+        .focused($focusedRowID, equals: rowID)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(media.name), \(facts?.status ?? "autorizado, sin analizar")")
+        .accessibilityLabel("\(media.name), calidad sin analizar, \(facts?.status ?? "autorizado")")
         .accessibilityValue(stateStore.selectedAuthorizedMediaID == media.id ? "Seleccionado" : "No seleccionado")
         .accessibilityAddTraits(stateStore.selectedAuthorizedMediaID == media.id ? .isSelected : [])
         .accessibilityIdentifier("source-check-authorized-media-\(media.id)")
@@ -1620,7 +1938,9 @@ struct SourceCheckFakinView: View {
     }
 
     private func trackRow(_ track: DemoTrack) -> some View {
-        Button { stateStore.selectSyntheticTrack(id: track.id) } label: {
+        let rowID = "demo-\(track.id)"
+        let isSelected = stateStore.selectedSyntheticTrackID == track.id
+        return Button { stateStore.selectSyntheticTrack(id: track.id) } label: {
         HStack(spacing: 0) {
             ForEach(SourceCheckColumn.allCases) { column in
                 Group {
@@ -1646,9 +1966,18 @@ struct SourceCheckFakinView: View {
         }
         .frame(width: totalTableWidth, alignment: .leading)
         .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.055)).frame(height: 1) }
-        .modifier(SourceCheckRowHoverFeedback(isSelected: stateStore.selectedSyntheticTrackID == track.id))
         }
-        .buttonStyle(.plain)
+        .modifier(SourceCheckRowHoverFeedback(isSelected: isSelected))
+        .overlay {
+            if focusedRowID == rowID {
+                Rectangle().stroke(Color.cyan.opacity(0.95), lineWidth: 1.5)
+                    .padding(1)
+                    .accessibilityHidden(true)
+            }
+        }
+        .contentShape(Rectangle())
+        .buttonStyle(SourceCheckPressFeedbackStyle())
+        .focused($focusedRowID, equals: rowID)
         .accessibilityLabel("\(track.id), ejemplo sintético")
         .accessibilityValue(stateStore.selectedSyntheticTrackID == track.id ? "Seleccionado" : "No seleccionado")
     }
@@ -1659,8 +1988,6 @@ struct SourceCheckFakinView: View {
 }
 
 struct SourceCheckRowHoverState {
-    static let hoverOpacity = 0.14
-    static let selectedOpacity = 0.19
     private(set) var isHovering = false
 
     mutating func update(isHovering: Bool) {
@@ -1668,8 +1995,8 @@ struct SourceCheckRowHoverState {
     }
 
     func opacity(isSelected: Bool) -> Double {
-        if isSelected { return Self.selectedOpacity }
-        return isHovering ? Self.hoverOpacity : 0
+        if isSelected { return SourceCheckRowFeedback.selectedOpacity }
+        return isHovering ? SourceCheckRowFeedback.hoverOpacity : 0
     }
 }
 
@@ -1679,12 +2006,30 @@ private struct SourceCheckRowHoverFeedback: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .contentShape(Rectangle())
             .background(Color.cyan.opacity(hover.opacity(isSelected: isSelected)))
             .onHover { isHovering in
-                withAnimation(.easeInOut(duration: 0.18)) {
+                withAnimation(.easeInOut(duration: SourceCheckRowFeedback.hoverAnimationDuration)) {
                     hover.update(isHovering: isHovering)
                 }
             }
+    }
+}
+
+enum SourceCheckRowFeedback {
+    static let hoverOpacity = 0.22
+    static let selectedOpacity = 0.30
+    static let hoverAnimationDuration = 0.18
+    static let pressedScale = 0.995
+    static let pressedAnimationDuration = 0.04
+}
+
+struct SourceCheckPressFeedbackStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .overlay {
+                if configuration.isPressed { Color.cyan.opacity(0.24) }
+            }
+            .scaleEffect(configuration.isPressed ? SourceCheckRowFeedback.pressedScale : 1)
+            .animation(.linear(duration: SourceCheckRowFeedback.pressedAnimationDuration), value: configuration.isPressed)
     }
 }
