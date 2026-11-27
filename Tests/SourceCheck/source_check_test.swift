@@ -11,6 +11,7 @@ enum SourceCheckTests {
         testSyntheticLibrarySelection()
         testVisualPresentation()
         testStreamingSpectrum()
+        testBandPower()
         testSelectedFLACPresentation()
         testSpectrumRequestIsolation()
         await testFLACStreamInfo()
@@ -96,6 +97,40 @@ enum SourceCheckTests {
         expect(!selected.showsSyntheticSpectrum, "synthetic spectrum must not represent selected audio")
         expect(selected.sourceTitle == "Fixture.flac", "selected source title uses authorized name")
         expect(selected.provenanceLabel == "INDETERMINADA", "selected provenance remains unknown")
+    }
+
+    private static func testBandPower() {
+        let fftSize = 256
+        func spectrum(_ samples: [Float]) -> [[Float]] {
+            let fft = try! SourceCheckStreamingSpectrum(fftSize: fftSize, hopSize: fftSize, maxColumns: 1, channels: 1)
+            try! fft.append(samples)
+            return fft.columns
+        }
+        let tone = (0..<fftSize).map { Float(sin(2 * Double.pi * 32 * Double($0) / Double(fftSize))) }
+        let columns = spectrum(tone)
+        func power(_ data: [[Float]], _ rate: Double, _ low: Double, _ high: Double) -> Double? {
+            SourceCheckBandPower.measure(columns: data, sampleRate: rate, lowerHz: low, upperHz: high)
+        }
+        let inBand = power(columns, 8000, 900, 1100)!
+        expect(abs(inBand - 0.5) < 0.001, "unit sine band power should be half its squared amplitude")
+        expect(power(columns, 8000, 1900, 2100)! < 0.000001, "out-of-band power should be near zero")
+        expect(abs(power(columns, 16000, 1800, 2200)! - inBand) < 0.000001, "sample rate sets the frequency mapping")
+        expect(power(spectrum(Array(repeating: 0, count: fftSize)), 8000, 0, 4000) == 0, "silence has zero power")
+        let dc = spectrum(Array(repeating: 1, count: fftSize))
+        let nyquist = spectrum((0..<fftSize).map { $0.isMultiple(of: 2) ? 1 : -1 })
+        expect(abs(power(dc, 8000, 0, 4000)! - 1) < 0.00001, "DC must not be doubled")
+        expect(abs(power(nyquist, 8000, 0, 4000)! - 1) < 0.00001, "Nyquist must not be doubled")
+        expect(power(columns, 8000, 0, 4001) == nil, "above-Nyquist bands are unavailable")
+        expect(power(columns, 0, 0, 1000) == nil && power(columns, .nan, 0, 1000) == nil, "invalid sample rates are unavailable")
+        expect(power(columns, 8000, 1000, 1000) == nil && power(columns, 8000, -1, 1000) == nil, "invalid bands are unavailable")
+        expect(power([], 8000, 0, 1000) == nil, "empty spectrum is unavailable")
+        var invalidMagnitude = columns[0]
+        invalidMagnitude[100] = .nan
+        expect(power([invalidMagnitude], 8000, 0, 1000) == nil, "NaN magnitude outside the selected band is unavailable")
+        invalidMagnitude[100] = -1
+        expect(power([invalidMagnitude], 8000, 0, 1000) == nil, "negative magnitude outside the selected band is unavailable")
+        expect(power([columns[0], Array(columns[0].dropLast())], 8000, 0, 1000) == nil, "mismatched columns are unavailable")
+        expect(power(columns, 8000, 1, 2) == nil, "band with no bin centers is unavailable")
     }
 
     private static func testStreamingSpectrum() {

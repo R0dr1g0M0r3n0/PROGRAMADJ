@@ -308,6 +308,37 @@ final class SourceCheckStreamingSpectrum {
     }
 }
 
+// Mean-square power from the linear, Hann-windowed FFT/N columns above.
+// Bands include their lower bin center and exclude their upper one, except Nyquist.
+enum SourceCheckBandPower {
+    static func measure(columns: [[Float]], sampleRate: Double, lowerHz: Double, upperHz: Double) -> Double? {
+        guard sampleRate.isFinite, sampleRate > 0, lowerHz.isFinite, upperHz.isFinite,
+              lowerHz >= 0, lowerHz < upperHz, upperHz <= sampleRate / 2,
+              let first = columns.first, (33...2049).contains(first.count) else { return nil }
+        let size = (first.count - 1) * 2
+        guard size.nonzeroBitCount == 1,
+              columns.allSatisfy({ $0.count == first.count && $0.allSatisfy { $0.isFinite && $0 >= 0 } }) else { return nil }
+
+        let bins = (0..<first.count).filter { bin in
+            let frequency = Double(bin) * (sampleRate / Double(size))
+            return frequency >= lowerHz && (frequency < upperHz || (bin == size / 2 && upperHz == sampleRate / 2))
+        }
+        guard !bins.isEmpty else { return nil }
+        // Parseval: interior bins represent positive and negative frequencies.
+        // Divide by the mean square of the exact symmetric Hann window.
+        let windowPower = 3.0 * Double(size - 1) / (8.0 * Double(size))
+        var total = 0.0
+        for column in columns {
+            for bin in bins {
+                let magnitude = Double(column[bin])
+                total += magnitude * magnitude * (bin == 0 || bin == size / 2 ? 1 : 2)
+            }
+        }
+        let result = total / Double(columns.count) / windowPower
+        return result.isFinite ? result : nil
+    }
+}
+
 private final class SourceCheckAudioReadContext {
     let descriptor: Int32
     let size: Int64
