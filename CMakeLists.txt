@@ -239,7 +239,7 @@ add_library(AudioForgeBridge STATIC
     Bridge/src/AudioForgeBridge.mm
 )
 target_include_directories(AudioForgeBridge PUBLIC Bridge/include)
-target_include_directories(AudioForgeBridge PRIVATE API Engine/include)
+target_include_directories(AudioForgeBridge PRIVATE API)
 target_link_libraries(AudioForgeBridge PUBLIC AudioForgeEngine "-framework Foundation")
 set_target_properties(AudioForgeBridge PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
 

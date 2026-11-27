@@ -1,7 +1,7 @@
 #import "AudioForgeBridge.h"
 
 #include "audioforge/engine.h"
-#include "audioforge/spectral_low_pass.hpp"
+#include "../../Engine/include/audioforge/spectral_low_pass.hpp"
 #include "audioforge/stft.h"
 
 #include <algorithm>
