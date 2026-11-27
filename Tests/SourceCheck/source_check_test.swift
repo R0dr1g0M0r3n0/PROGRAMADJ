@@ -30,6 +30,7 @@ enum SourceCheckTests {
         testAuthorizedCommonAudioMetadata()
         testWorkbenchCanOpenAndReturnFromSourceCheck()
         testModesExposeSpekAndFakinTheFunk()
+        testFakinRowHover()
         testSourceCheckModeSelectionSwitchesBothWays()
         testMetadataContractHasThirtyFourColumns()
         testColumnWidthsAreBoundedAndIndependent()
@@ -714,6 +715,20 @@ enum SourceCheckTests {
 
     private static func testModesExposeSpekAndFakinTheFunk() {
         expect(SourceCheckMode.allCases == [.spek, .fakinTheFunk], "Source Check must expose the Spek and Fakin' The Funk modes")
+    }
+
+    private static func testFakinRowHover() {
+        expect(SourceCheckRowHoverState.hoverOpacity > 0 && SourceCheckRowHoverState.hoverOpacity < SourceCheckRowHoverState.selectedOpacity, "hover must be visible and weaker than selection")
+        var first = SourceCheckRowHoverState()
+        let second = SourceCheckRowHoverState()
+        expect(first.opacity(isSelected: false) == 0, "unhovered row must be clear")
+        first.update(isHovering: true)
+        expect(first.opacity(isSelected: false) == SourceCheckRowHoverState.hoverOpacity, "pointer enter must show hover")
+        expect(second.opacity(isSelected: false) == 0, "hover must remain row-local")
+        expect(first.opacity(isSelected: true) == SourceCheckRowHoverState.selectedOpacity, "selection must take precedence over hover")
+        first.update(isHovering: false)
+        expect(first.opacity(isSelected: false) == 0, "pointer exit must clear hover")
+        expect(first.opacity(isSelected: true) == SourceCheckRowHoverState.selectedOpacity, "selection must survive pointer exit")
     }
 
     private static func testSourceCheckModeSelectionSwitchesBothWays() {

@@ -1488,7 +1488,7 @@ struct SourceCheckFakinView: View {
             }
             .frame(width: totalTableWidth, alignment: .leading)
             .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.055)).frame(height: 1) }
-            .background(stateStore.selectedAuthorizedMediaID == media.id ? Color.cyan.opacity(0.19) : .clear)
+            .modifier(SourceCheckRowHoverFeedback(isSelected: stateStore.selectedAuthorizedMediaID == media.id))
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
@@ -1646,7 +1646,7 @@ struct SourceCheckFakinView: View {
         }
         .frame(width: totalTableWidth, alignment: .leading)
         .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.055)).frame(height: 1) }
-        .background(stateStore.selectedSyntheticTrackID == track.id ? Color.cyan.opacity(0.19) : .clear)
+        .modifier(SourceCheckRowHoverFeedback(isSelected: stateStore.selectedSyntheticTrackID == track.id))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(track.id), ejemplo sintético")
@@ -1655,5 +1655,36 @@ struct SourceCheckFakinView: View {
 
     private var totalTableWidth: Double {
         SourceCheckColumn.allCases.reduce(0) { $0 + columnWidths.width(for: $1) }
+    }
+}
+
+struct SourceCheckRowHoverState {
+    static let hoverOpacity = 0.14
+    static let selectedOpacity = 0.19
+    private(set) var isHovering = false
+
+    mutating func update(isHovering: Bool) {
+        self.isHovering = isHovering
+    }
+
+    func opacity(isSelected: Bool) -> Double {
+        if isSelected { return Self.selectedOpacity }
+        return isHovering ? Self.hoverOpacity : 0
+    }
+}
+
+private struct SourceCheckRowHoverFeedback: ViewModifier {
+    let isSelected: Bool
+    @State private var hover = SourceCheckRowHoverState()
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(Rectangle())
+            .background(Color.cyan.opacity(hover.opacity(isSelected: isSelected)))
+            .onHover { isHovering in
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    hover.update(isHovering: isHovering)
+                }
+            }
     }
 }
