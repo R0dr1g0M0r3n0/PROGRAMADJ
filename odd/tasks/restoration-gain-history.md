@@ -180,3 +180,118 @@ Expose Engine STFT/OLA through the Bridge with explicit `fftSize`/`overlap`, con
 - The spectral handler is not persisted in the history: `.stft` is always identity. The future spectral operation will need its own replayable, serializable parameters.
 - `SpectralOperationFailed` is inferred from "the callback was invoked + the Engine failed"; it does not distinguish an explicit abort from non-finite bins. `OutOfMemory` is not exercised by a real allocation failure, only through the code→description mapping.
 - Not run: the full `ctest` suite (Agent Control/signed targets), Release, `Harness/run_checks.py`, real playback/GUI (the app was not launched). No de-hum, de-click, streaming, network, user music, commit or push.
+
+---
+
+# RG-4 Replayable spectral low-pass
+
+## Handoff
+
+The sole writer is this Codex task. The immutable input is `a15069a0ae965feda614b23dd5a5025b9c8ae385` on `feature/cross-music-editor-browser-mockup`, including RG-3's STFT callback, Bridge error mapping and in-memory replay model. Fixtures are generated constants and tones. The output is one typed, serializable low-pass operation and its focused tests and evidence.
+
+### Authorized files
+
+- `odd/tasks/restoration-gain-history.md` (RG-4 record only)
+- `Engine/include/audioforge/spectral_low_pass.hpp` (new internal bin mask)
+- `Bridge/include/AudioForgeBridge.h`, `Bridge/src/AudioForgeBridge.mm` (low-pass wrapper over existing STFT)
+- `App/RestorationHistory.swift`, `App/RestorationEngineProcessor.swift` (parameters, coding and processor dispatch)
+- `Tests/DSP/spectral_low_pass_test.cpp` (new), `Tests/Restoration/restoration_test.swift` (new cases only)
+- `CMakeLists.txt` (private include and focused test registration)
+
+Read scope includes the handoff policy, this task and the existing Git, STFT, Bridge, Restoration and test/build contracts. Limit edits to the nine paths above. Use focused local commands with at most four build jobs and a two-minute timeout per validation command. Keep generated files under temporary or ignored build paths. No network, proprietary assets or reference code, user audio, source audio writes, UI, project persistence, de-hum, de-click, streaming, commits, pushes or PRs.
+
+### Acceptance criteria recorded before implementation
+
+1. Explicit cutoff in Hz, FFT size and overlap round-trip with the operation. Invalid cutoff or framing is rejected, including invalid serialized settings. Cutoff must be finite, greater than zero and strictly below the input Nyquist frequency.
+2. Keep complex bins at or below cutoff, including DC. Zero both components above cutoff, including Nyquist. A synthetic stereo test through the Bridge keeps a 375 Hz tone and suppresses a 6 kHz tone with a 2 kHz cutoff, within 0.001 peak error in the interior. Output format and length match Original.
+3. Preview and discard preserve approved state and Original. Approval stores the parameters. An approved spectral step and an additional gain step replay bit-identically through undo/redo. Compare sample bit patterns, including Original.
+4. Invalid or failed processing surfaces the existing error and leaves the history unchanged, including a prior pending candidate.
+5. Record observable RED before production edits, then GREEN and any minimal refactor, followed by focused checks. Native Bridge, Restoration and app checks require macOS/Xcode. Keep unavailable checks visible and leave independent acceptance to a separate read-only reviewer.
+
+### RED
+
+With only the new tests and this handoff in the working tree, the following command exited 1 because `audioforge/spectral_low_pass.hpp` did not exist. The Swift acceptance cases were added at the same stage.
+
+```sh
+timeout 120s c++ -std=c++20 -Wall -Wextra -Wpedantic -Wconversion -Werror -IAPI -IEngine/include Tests/DSP/spectral_low_pass_test.cpp -o /tmp/programadj-rg4-low-pass
+```
+
+### GREEN
+
+The RED compile command then exited 0 with the implementation in place. `timeout 120s /tmp/programadj-rg4-low-pass` exited 0 and printed `Spectral low-pass bin checks passed`. This exercises the production bin mask and cutoff validation on Linux.
+
+### REFACTOR and final Linux evidence
+
+The refactor replaces the per-bin loop with two contiguous fills. The Objective-C++ target explicitly requests C++20 for the internal header. All commands below ran from the repository root. The low-pass tests printed `Spectral low-pass bin checks passed` in both runs, both Engine regressions exited 0, and the tracked diff and new files passed the whitespace checks.
+
+```sh
+timeout 120s c++ -std=c++20 -Wall -Wextra -Wpedantic -Wconversion -Werror -IAPI -IEngine/include Tests/DSP/spectral_low_pass_test.cpp -o /tmp/programadj-rg4-low-pass
+timeout 120s /tmp/programadj-rg4-low-pass
+timeout 120s c++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Wconversion -Werror -fsanitize=undefined -fno-sanitize-recover=all -IAPI -IEngine/include Tests/DSP/spectral_low_pass_test.cpp -o /tmp/programadj-rg4-low-pass-ubsan
+timeout 120s /tmp/programadj-rg4-low-pass-ubsan
+timeout 120s cc -std=c11 -IAPI -c Tests/Engine/engine_api_smoke_test.c -o /tmp/programadj-rg4-engine-test.o
+timeout 120s c++ -std=c++20 -IAPI Engine/src/engine.cpp /tmp/programadj-rg4-engine-test.o -o /tmp/programadj-rg4-engine-smoke
+timeout 120s /tmp/programadj-rg4-engine-smoke
+timeout 120s c++ -std=c++20 -IAPI Engine/src/engine.cpp Tests/DSP/gain_quality_safety_test.cpp -o /tmp/programadj-rg4-gain-test
+timeout 120s /tmp/programadj-rg4-gain-test
+git diff --check
+rg -n '[[:blank:]]+$' Engine/include/audioforge/spectral_low_pass.hpp Tests/DSP/spectral_low_pass_test.cpp
+git status --short --untracked-files=all
+git rev-parse HEAD
+```
+
+`git diff --check` exited 0. `rg` exited 1 with no trailing whitespace matches. Git listed exactly the nine handoff files, and HEAD remained the immutable baseline. Linux directly verifies the cutoff bounds, bin boundary and rate conversion, the two-component mask, and existing Engine and Gain behavior. The Swift acceptance cases cover the JSON operation, stereo filtering through the Bridge, format, preview/discard, approval, bit-identical replay and typed error propagation. Those cases still require a native run.
+
+### Native validation and independent acceptance
+
+The following probe exited 1 with `Could not create named generator Xcode`. The Linux instance also has no `swiftc` or `xcodebuild` on PATH. The native test targets and app build were not reached.
+
+```sh
+timeout 120s build/cloud-linux/venv/bin/cmake -S . -B /tmp/programadj-rg4-xcode -G Xcode -DCMAKE_OSX_ARCHITECTURES=arm64
+```
+
+A separate read-only reviewer should compare the worktree with `a15069a0ae965feda614b23dd5a5025b9c8ae385` against the frozen file list and acceptance criteria above, then run the following with macOS, Xcode and the local repository dependencies. The local Linux checks were conducted by the sole writer. Independent acceptance remains pending.
+
+```sh
+git diff --check a15069a0ae965feda614b23dd5a5025b9c8ae385
+git status --short --untracked-files=all
+cmake -S . -B /tmp/programadj-rg4-xcode -G Xcode -DCMAKE_OSX_ARCHITECTURES=arm64
+cmake --build /tmp/programadj-rg4-xcode --config Debug --parallel 4 --target AudioForgeSpectralLowPassTests AudioForgeSTFTTests AudioForgeBridgeTests AudioForgeRestorationTests AudioForgeDSPTests AudioForgeEngineTests
+ctest --test-dir /tmp/programadj-rg4-xcode -C Debug --output-on-failure -R '^(AudioForgeSpectralLowPassTests|AudioForgeSTFTTests|AudioForgeBridgeTests|AudioForgeRestorationTests|AudioForgeDSPTests|AudioForgeEngineTests)$'
+cmake --build /tmp/programadj-rg4-xcode --config Debug --parallel 4 --target AudioForge
+```
+
+The cutoff is hard and quantized to FFT bins. Finite buffers can ring near their ends. Processing stays synchronous under the existing STFT work cap. Serialization covers operation parameters. History remains in-memory, and the operation is available through the Restoration processor and history APIs.
+
+### Same-writer verification follow-up
+
+The sole writer re-read the nine-file diff and the handoff against the same immutable baseline. This follow-up changed only this evidence record. The existing tests and acceptance criteria remain frozen. The commands below are the focused validation scope for this pass, with the original four-job and two-minute limits. No source changes were needed.
+
+```sh
+timeout 120s build/cloud-linux/venv/bin/cmake --build build/cloud-linux/Debug --parallel 4 --target AudioForgeEngineTests
+timeout 120s build/cloud-linux/venv/bin/ctest --test-dir build/cloud-linux/Debug -C Debug --no-tests=error --output-on-failure -R '^AudioForgeEngineTests$'
+timeout 120s c++ -std=c++20 -Wall -Wextra -Wpedantic -Wconversion -Werror -IAPI -IEngine/include Tests/DSP/spectral_low_pass_test.cpp -o /tmp/programadj-rg4-low-pass
+timeout 120s /tmp/programadj-rg4-low-pass
+timeout 120s c++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Wconversion -Werror -fsanitize=undefined -fno-sanitize-recover=all -IAPI -IEngine/include Tests/DSP/spectral_low_pass_test.cpp -o /tmp/programadj-rg4-low-pass-ubsan
+timeout 120s /tmp/programadj-rg4-low-pass-ubsan
+timeout 120s c++ -std=c++20 -IAPI Engine/src/engine.cpp Tests/DSP/gain_quality_safety_test.cpp -o /tmp/programadj-rg4-gain-test
+timeout 120s /tmp/programadj-rg4-gain-test
+git diff --check
+git diff --check a15069a0ae965feda614b23dd5a5025b9c8ae385
+git status --short --untracked-files=all
+```
+
+Every command above exited 0. The rebuilt Engine C ABI CTest passed 1/1, both low-pass runs printed `Spectral low-pass bin checks passed`, and the Gain DSP regression exited 0. Git reported the same nine files and no whitespace errors in the tracked diff.
+
+The native capability probes were:
+
+```sh
+uname -s
+command -v swiftc
+command -v xcodebuild
+command -v xcrun
+timeout 120s build/cloud-linux/venv/bin/cmake -S . -B /tmp/programadj-rg4-xcode -G Xcode -DCMAKE_OSX_ARCHITECTURES=arm64
+timeout 120s c++ -std=c++20 -IAPI -fsyntax-only Engine/src/stft.cpp
+```
+
+The host identified as Linux. Swift and Xcode tools were absent from PATH. CMake exited 1 with `Could not create named generator Xcode`, and the STFT compile probe exited 1 because `Accelerate/Accelerate.h` was missing. Native serialization, bit-identical undo/redo, Bridge error propagation, STFT/OLA, and the app build remain unrun. The macOS commands above are still the acceptance procedure, and independent review remains pending.

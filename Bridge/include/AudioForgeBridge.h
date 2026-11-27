@@ -141,6 +141,17 @@ typedef BOOL (^AudioForgeBridgeSpectrumBlock)(float *real,
                           spectrumBlock:(nullable NS_NOESCAPE AudioForgeBridgeSpectrumBlock)spectrumBlock
                                   error:(NSError * _Nullable * _Nullable)error;
 
+/// Uses the same STFT path, zeroing bins strictly above cutoffHz in each channel.
+/// cutoffHz must be finite, positive and below Nyquist.
++ (nullable NSData *)processLowPassSTFTSamples:(NSData *)interleavedSamples
+                                    frameCount:(uint64_t)frameCount
+                                  channelCount:(uint32_t)channelCount
+                                    sampleRate:(uint32_t)sampleRate
+                                       fftSize:(uint32_t)fftSize
+                                       overlap:(uint32_t)overlap
+                                      cutoffHz:(double)cutoffHz
+                                         error:(NSError * _Nullable * _Nullable)error;
+
 @end
 
 NS_ASSUME_NONNULL_END

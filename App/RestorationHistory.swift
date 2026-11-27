@@ -26,7 +26,7 @@ struct RestorationAudio: Equatable, Sendable {
 
 /// Validated STFT/OLA framing. Mirrors the Engine contract in
 /// `API/audioforge/stft.h`; the Engine remains the authoritative validator.
-struct RestorationSTFTSettings: Equatable, Sendable {
+struct RestorationSTFTSettings: Codable, Equatable, Sendable {
     static let fftSizeRange = 16...16_384
     static let overlaps: Set<Int> = [4, 8, 16]
 
@@ -41,21 +41,59 @@ struct RestorationSTFTSettings: Equatable, Sendable {
     }
 
     var hopSize: Int { fftSize / overlap }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let fftSize = try values.decode(Int.self, forKey: .fftSize)
+        let overlap = try values.decode(Int.self, forKey: .overlap)
+        guard let settings = Self(fftSize: fftSize, overlap: overlap) else {
+            throw DecodingError.dataCorrupted(.init(
+                codingPath: decoder.codingPath, debugDescription: "Invalid STFT FFT size or overlap."
+            ))
+        }
+        self = settings
+    }
+}
+
+/// Replay parameters for a hard cutoff over STFT bins. Nyquist depends on the
+/// input's sample rate and is validated by the Bridge when the step is applied.
+struct RestorationLowPassSettings: Codable, Equatable, Sendable {
+    let framing: RestorationSTFTSettings
+    let cutoffHz: Double
+
+    init?(framing: RestorationSTFTSettings, cutoffHz: Double) {
+        guard cutoffHz.isFinite, cutoffHz > 0 else { return nil }
+        self.framing = framing
+        self.cutoffHz = cutoffHz
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let framing = try values.decode(RestorationSTFTSettings.self, forKey: .framing)
+        let cutoffHz = try values.decode(Double.self, forKey: .cutoffHz)
+        guard let settings = Self(framing: framing, cutoffHz: cutoffHz) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .cutoffHz, in: values, debugDescription: "Cutoff must be finite and positive."
+            )
+        }
+        self = settings
+    }
 }
 
 /// One user-approved processing operation.
-enum RestorationOperation: Equatable, Sendable {
+enum RestorationOperation: Codable, Equatable, Sendable {
     case gain(decibels: Double)
     /// STFT analysis + overlap-add resynthesis with no spectral change. It is
     /// the replayable foundation for future spectral modules.
     case stft(RestorationSTFTSettings)
+    case lowPass(settings: RestorationLowPassSettings)
 
     static let gainRangeDecibels: ClosedRange<Double> = -60...24
 
     var isValid: Bool {
         switch self {
         case .gain: linearGain != nil
-        case .stft: true
+        case .stft, .lowPass: true
         }
     }
 
@@ -73,6 +111,8 @@ enum RestorationOperation: Equatable, Sendable {
             String(format: "Ganancia %+.1f dB", decibels)
         case let .stft(settings):
             "STFT identidad \(settings.fftSize) × \(settings.overlap)"
+        case let .lowPass(settings):
+            String(format: "Paso bajo %.1f Hz", settings.cutoffHz)
         }
     }
 }

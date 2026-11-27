@@ -23,7 +23,28 @@ enum RestorationEngineProcessor {
             return try applyGain(audio, gain: gain)
         case let .stft(settings):
             return try processSTFT(audio, settings: settings)
+        case let .lowPass(settings):
+            return try applyLowPass(audio, settings: settings)
         }
+    }
+
+    private static func applyLowPass(
+        _ audio: RestorationAudio, settings: RestorationLowPassSettings
+    ) throws -> RestorationAudio {
+        let sampleRate = try engineSampleRate(audio)
+        let input = audio.samples.withUnsafeBytes { Data($0) }
+        let output = try bridged {
+            try AudioForgeBridge.processLowPassSTFTSamples(
+                input,
+                frameCount: UInt64(audio.frameCount),
+                channelCount: UInt32(audio.channelCount),
+                sampleRate: sampleRate,
+                fftSize: UInt32(settings.framing.fftSize),
+                overlap: UInt32(settings.framing.overlap),
+                cutoffHz: settings.cutoffHz
+            )
+        }
+        return try audioFromEngine(output, like: audio)
     }
 
     static func applyGain(_ audio: RestorationAudio, gain: Float) throws -> RestorationAudio {

@@ -239,8 +239,9 @@ add_library(AudioForgeBridge STATIC
     Bridge/src/AudioForgeBridge.mm
 )
 target_include_directories(AudioForgeBridge PUBLIC Bridge/include)
-target_include_directories(AudioForgeBridge PRIVATE API)
+target_include_directories(AudioForgeBridge PRIVATE API Engine/include)
 target_link_libraries(AudioForgeBridge PUBLIC AudioForgeEngine "-framework Foundation")
+set_target_properties(AudioForgeBridge PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
 
 add_executable(AudioForge MACOSX_BUNDLE
     App/AudioForgeApp.swift
@@ -429,6 +430,11 @@ if(BUILD_TESTING)
     )
     target_link_libraries(AudioForgeSTFTTests PRIVATE AudioForgeEngine)
     add_test(NAME AudioForgeSTFTTests COMMAND AudioForgeSTFTTests)
+
+    add_executable(AudioForgeSpectralLowPassTests Tests/DSP/spectral_low_pass_test.cpp)
+    target_compile_features(AudioForgeSpectralLowPassTests PRIVATE cxx_std_20)
+    target_include_directories(AudioForgeSpectralLowPassTests PRIVATE API Engine/include)
+    add_test(NAME AudioForgeSpectralLowPassTests COMMAND AudioForgeSpectralLowPassTests)
 
     add_executable(AudioForgeBridgeTests
         Tests/Bridge/bridge_smoke_test.mm

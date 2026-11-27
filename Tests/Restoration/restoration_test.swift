@@ -19,6 +19,9 @@ enum RestorationTests {
         try testSTFTIdentityThroughEngineIsNonDestructive()
         try testSTFTSpectrumHandlerReachesEngine()
         try testEngineErrorsPropagateWithoutChangingHistory()
+        try testLowPassSerialization()
+        try testLowPassReplayThroughEngine()
+        try testLowPassErrorLeavesHistoryUnchanged()
         print("RestorationTests passed")
     }
 
@@ -340,6 +343,118 @@ enum RestorationTests {
                    "history keeps the underlying engine error code")
         }
         expect(history == before, "a failed engine preview leaves history, pending and Original unchanged")
+    }
+
+    // MARK: Replayable spectral low-pass
+
+    private static func testLowPassSerialization() throws {
+        let framing = RestorationSTFTSettings(fftSize: 1024, overlap: 4)!
+        for cutoff in [0.0, -1, .infinity, .nan] {
+            expect(RestorationLowPassSettings(framing: framing, cutoffHz: cutoff) == nil,
+                   "low-pass settings reject invalid cutoff")
+        }
+        let operation = RestorationOperation.lowPass(settings: RestorationLowPassSettings(
+            framing: framing, cutoffHz: 2_000
+        )!)
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        let roundTrip = try decoder.decode(RestorationOperation.self, from: encoder.encode(operation))
+        expect(roundTrip == operation && roundTrip.isValid && !roundTrip.title.isEmpty,
+               "serialized low-pass preserves cutoff, FFT size and overlap")
+
+        for (fft, overlap, cutoff) in [(1000, 4, 2000), (1024, 2, 2000), (1024, 4, 0)] {
+            let invalid = """
+                {"lowPass":{"settings":{"framing":{"fftSize":\(fft),"overlap":\(overlap)},"cutoffHz":\(cutoff)}}}
+                """
+            do {
+                _ = try decoder.decode(RestorationOperation.self, from: Data(invalid.utf8))
+                fatalError("invalid serialized low-pass must be rejected")
+            } catch is DecodingError {
+                // Decoding validates the same rules as direct construction.
+            }
+        }
+    }
+
+    private static func testLowPassReplayThroughEngine() throws {
+        let rate = 48_000.0
+        let frames = 4_096
+        let fftSize = 1024
+        var samples: [Float] = []
+        for frame in 0..<frames {
+            let time = Double(frame) / rate
+            samples.append(Float(0.5 * sin(2 * .pi * 375 * time)))
+            samples.append(Float(0.3 * sin(2 * .pi * 6_000 * time)))
+        }
+        let original = stereo(samples)
+        let framing = RestorationSTFTSettings(fftSize: fftSize, overlap: 4)!
+        let originalOperation = RestorationOperation.lowPass(settings: RestorationLowPassSettings(
+            framing: framing, cutoffHz: 2_000
+        )!)
+        let operation = try JSONDecoder().decode(
+            RestorationOperation.self, from: JSONEncoder().encode(originalOperation)
+        )
+        let process = RestorationEngineProcessor.process
+        var history = RestorationHistory(original: original)
+        let before = history
+        try history.preview(operation, using: process)
+        guard let candidate = history.pending?.audio else { fatalError("missing low-pass preview") }
+        expect(candidate.hasSameFormat(as: original), "low-pass preserves the audio format and length")
+        expect(history.steps.isEmpty && sameSampleBits(history.current, original),
+               "low-pass preview leaves the approved state unchanged")
+        var passBandError: Float = 0
+        var stopBandPeak: Float = 0
+        for frame in fftSize..<(frames - fftSize) {
+            passBandError = max(passBandError, abs(candidate.samples[2 * frame] - samples[2 * frame]))
+            stopBandPeak = max(stopBandPeak, abs(candidate.samples[2 * frame + 1]))
+        }
+        expect(passBandError <= 1e-3 && stopBandPeak <= 1e-3,
+               "low-pass keeps 375 Hz and suppresses 6 kHz (\(passBandError), \(stopBandPeak))")
+
+        history.discardPending()
+        expect(history == before, "discard leaves the approved state untouched")
+        try history.preview(operation, using: process)
+        try history.approvePending()
+        let filtered = history.current
+        expect(sameSampleBits(filtered, candidate) && history.steps == [operation],
+               "approval stores the serialized parameters and the candidate samples")
+
+        let gain = RestorationOperation.gain(decibels: -6)
+        try history.preview(gain, using: process)
+        try history.approvePending()
+        let filteredThenGained = history.current
+        try history.undo(using: process)
+        expect(sameSampleBits(history.current, filtered), "undo replays the low-pass bit-identically")
+        try history.undo(using: process)
+        expect(sameSampleBits(history.current, original), "undo restores the Original bit patterns")
+        try history.redo(using: process)
+        expect(sameSampleBits(history.current, filtered), "redo reproduces the low-pass bit-identically")
+        try history.redo(using: process)
+        expect(sameSampleBits(history.current, filteredThenGained) && history.steps == [operation, gain],
+               "redo reproduces the entire chain bit-identically in order")
+        expect(sameSampleBits(history.original, original), "original sample bits were never changed")
+    }
+
+    private static func testLowPassErrorLeavesHistoryUnchanged() throws {
+        let original = synthesizedStereo(frames: 2_048)
+        let process = RestorationEngineProcessor.process
+        var history = RestorationHistory(original: original)
+        try history.preview(.gain(decibels: -3), using: process)
+        let before = history
+        let framing = RestorationSTFTSettings(fftSize: 256, overlap: 4)!
+        let settings = RestorationLowPassSettings(framing: framing, cutoffHz: original.sampleRate / 2)!
+        do {
+            try history.preview(.lowPass(settings: settings), using: process)
+            fatalError("a Nyquist cutoff must fail in the Bridge")
+        } catch let RestorationHistoryError.engine(error) {
+            expect(error.code == AudioForgeBridgeErrorCode.invalidArgument.rawValue && !error.message.isEmpty,
+                   "history preserves the invalid-argument Bridge error")
+        }
+        expect(history == before && sameSampleBits(history.original, original),
+               "failed low-pass keeps Original, approved state and the previous pending preview")
+    }
+
+    private static func sameSampleBits(_ a: RestorationAudio, _ b: RestorationAudio) -> Bool {
+        a.hasSameFormat(as: b) && a.samples.map(\.bitPattern) == b.samples.map(\.bitPattern)
     }
 
     // MARK: Helpers

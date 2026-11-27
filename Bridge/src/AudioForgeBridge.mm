@@ -1,6 +1,7 @@
 #import "AudioForgeBridge.h"
 
 #include "audioforge/engine.h"
+#include "audioforge/spectral_low_pass.hpp"
 #include "audioforge/stft.h"
 
 #include <algorithm>
@@ -531,6 +532,35 @@ int32_t AudioForgeBridgeSpectrumTrampoline(float *real, float *imaginary,
     }
     if (error != nullptr) *error = [self errorForEngineErrorCode:code];
     return nil;
+}
+
++ (nullable NSData *)processLowPassSTFTSamples:(NSData *)interleavedSamples
+                                    frameCount:(uint64_t)frameCount
+                                  channelCount:(uint32_t)channelCount
+                                    sampleRate:(uint32_t)sampleRate
+                                       fftSize:(uint32_t)fftSize
+                                       overlap:(uint32_t)overlap
+                                      cutoffHz:(double)cutoffHz
+                                         error:(NSError **)error {
+    const auto stopBin = audioforge::first_low_pass_stop_bin(fftSize, sampleRate, cutoffHz);
+    if (!stopBin) {
+        if (error != nullptr) *error = [self errorForEngineErrorCode:
+            AudioForgeBridgeErrorCodeInvalidArgument];
+        return nil;
+    }
+
+    const uint32_t firstStopBin = *stopBin;
+    return [self processSTFTSamples:interleavedSamples
+                         frameCount:frameCount
+                       channelCount:channelCount
+                         sampleRate:sampleRate
+                            fftSize:fftSize
+                            overlap:overlap
+                      spectrumBlock:^BOOL(float *real, float *imaginary, uint32_t binCount,
+                                          uint32_t, uint64_t) {
+        audioforge::zero_low_pass_stop_bins(real, imaginary, binCount, firstStopBin);
+        return YES;
+    } error:error];
 }
 
 @end
