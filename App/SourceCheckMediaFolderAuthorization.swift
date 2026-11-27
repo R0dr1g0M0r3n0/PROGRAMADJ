@@ -1,9 +1,25 @@
 import AppKit
 import AVFoundation
-import AudioToolbox
 import Foundation
 import Darwin
 import UniformTypeIdentifiers
+
+@_silgen_name("source_check_flac_decoder_version")
+private func sourceCheckFLACDecoderVersion() -> UnsafePointer<CChar>?
+
+@_silgen_name("source_check_flac_decode_fd")
+private func sourceCheckFLACDecodeDescriptor(
+    _ descriptor: Int32,
+    _ maximumFrames: UInt64,
+    _ chunkFrames: UInt32,
+    _ context: UnsafeMutableRawPointer?,
+    _ prepare: @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32, UInt64) -> Int32,
+    _ receive: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<Float>?, UInt32, UInt32, UInt64) -> Int32,
+    _ isCancelled: @convention(c) (UnsafeMutableRawPointer?) -> Int32,
+    _ sampleRate: UnsafeMutablePointer<UInt32>?,
+    _ channels: UnsafeMutablePointer<UInt32>?,
+    _ totalFrames: UnsafeMutablePointer<UInt64>?
+) -> Int32
 
 @MainActor
 protocol SourceCheckMediaFolderPicking {
@@ -19,6 +35,175 @@ private enum SourceCheckSupportedMedia {
     static let extensions: Set<String> = ["aif", "aiff", "caf", "flac", "m4a", "mp3", "wav"]
 }
 
+enum SourceCheckFLACDecoder {
+    static var runtimeVersion: String {
+        guard let version = sourceCheckFLACDecoderVersion() else { return "" }
+        return String(cString: version)
+    }
+}
+
+private final class SourceCheckFLACDecodeContext {
+    let chunkFrames: Int
+    let maximumFrames: UInt64
+    let isCancelled: () -> Bool
+    let receive: ([Float]) throws -> Void
+    var sampleRate: UInt32 = 0
+    var channels: UInt32 = 0
+    var totalFrames: UInt64 = 0
+    var error: Error?
+
+    init(chunkFrames: Int, maximumFrames: Int, isCancelled: @escaping () -> Bool,
+         receive: @escaping ([Float]) throws -> Void) {
+        self.chunkFrames = chunkFrames
+        self.maximumFrames = UInt64(maximumFrames)
+        self.isCancelled = isCancelled
+        self.receive = receive
+    }
+}
+
+@_cdecl("sourceCheckFLACPrepareDecodedSamples")
+private func sourceCheckFLACPrepareDecodedSamples(
+    _ rawContext: UnsafeMutableRawPointer?,
+    _ sampleRate: UInt32,
+    _ channels: UInt32,
+    _ totalFrames: UInt64
+) -> Int32 {
+    guard let rawContext else { return 0 }
+    let context = Unmanaged<SourceCheckFLACDecodeContext>.fromOpaque(rawContext).takeUnretainedValue()
+    guard sampleRate > 0, sampleRate <= 655_350, (1...8).contains(channels),
+          totalFrames > 0, totalFrames <= context.maximumFrames else {
+        context.error = SourceCheckMetadataError.invalidFile
+        return 0
+    }
+    context.sampleRate = sampleRate
+    context.channels = channels
+    context.totalFrames = totalFrames
+    return 1
+}
+
+@_cdecl("sourceCheckFLACReceiveDecodedSamples")
+private func sourceCheckFLACReceiveDecodedSamples(
+    _ rawContext: UnsafeMutableRawPointer?,
+    _ samples: UnsafePointer<Float>?,
+    _ frames: UInt32,
+    _ channels: UInt32,
+    _ startFrame: UInt64
+) -> Int32 {
+    guard let rawContext, let samples else { return 0 }
+    let context = Unmanaged<SourceCheckFLACDecodeContext>.fromOpaque(rawContext).takeUnretainedValue()
+    guard !context.isCancelled() else { return 0 }
+    guard frames > 0, Int(frames) <= context.chunkFrames, channels == context.channels,
+          startFrame <= context.totalFrames, UInt64(frames) <= context.totalFrames - startFrame else {
+        context.error = SourceCheckMetadataError.invalidFile
+        return 0
+    }
+    do {
+        let sampleCount = Int(frames) * Int(channels)
+        try context.receive(Array(UnsafeBufferPointer(start: samples, count: sampleCount)))
+        return 1
+    } catch {
+        context.error = error
+        return 0
+    }
+}
+
+@_cdecl("sourceCheckFLACIsDecodeCancelled")
+private func sourceCheckFLACIsDecodeCancelled(_ rawContext: UnsafeMutableRawPointer?) -> Int32 {
+    guard let rawContext else { return 1 }
+    let context = Unmanaged<SourceCheckFLACDecodeContext>.fromOpaque(rawContext).takeUnretainedValue()
+    return context.isCancelled() ? 1 : 0
+}
+
+private final class SourceCheckFLACSpectrumContext {
+    var spectrum: SourceCheckStreamingSpectrum?
+    var sampleRate: UInt32 = 0
+    var error: Error?
+    var isCancelled: () -> Bool = { Task.isCancelled }
+    var fftSize = 0
+    var sparseBlockStride: UInt64 = 1
+    var usesDenseWindows = true
+    var sparseWindow: [Float] = []
+}
+
+@_cdecl("sourceCheckFLACPrepareSpectrum")
+private func sourceCheckFLACPrepareSpectrum(
+    _ rawContext: UnsafeMutableRawPointer?,
+    _ sampleRate: UInt32,
+    _ channels: UInt32,
+    _ totalFrames: UInt64
+) -> Int32 {
+    guard let rawContext, sampleRate > 0, sampleRate <= 655_350,
+          (1...8).contains(channels), totalFrames > 0, totalFrames <= 100_000_000 else { return 0 }
+    let context = Unmanaged<SourceCheckFLACSpectrumContext>.fromOpaque(rawContext).takeUnretainedValue()
+    let fftSize = totalFrames >= 2048 ? 2048 : 512
+    let denseWindowLimit = UInt64(fftSize + 256 * (2048 - 1))
+    let usesDenseWindows = totalFrames <= denseWindowLimit
+    let sparseBlockStride = usesDenseWindows
+        ? 1
+        : max(1, Int(ceil(Double(totalFrames) / Double(fftSize * 2048))))
+    do {
+        context.spectrum = try SourceCheckStreamingSpectrum(
+            fftSize: fftSize,
+            hopSize: usesDenseWindows ? 256 : fftSize,
+            maxColumns: 2048,
+            channels: Int(channels)
+        )
+        context.sampleRate = sampleRate
+        context.fftSize = fftSize
+        context.sparseBlockStride = UInt64(sparseBlockStride)
+        context.usesDenseWindows = usesDenseWindows
+        context.sparseWindow.reserveCapacity(fftSize * Int(channels))
+        return 1
+    } catch {
+        context.error = error
+        return 0
+    }
+}
+
+@_cdecl("sourceCheckFLACReceiveSpectrumSamples")
+private func sourceCheckFLACReceiveSpectrumSamples(
+    _ rawContext: UnsafeMutableRawPointer?,
+    _ samples: UnsafePointer<Float>?,
+    _ frames: UInt32,
+    _ channels: UInt32,
+    _ startFrame: UInt64
+) -> Int32 {
+    guard let rawContext, let samples, frames > 0, (1...8).contains(channels) else { return 0 }
+    let context = Unmanaged<SourceCheckFLACSpectrumContext>.fromOpaque(rawContext).takeUnretainedValue()
+    guard let spectrum = context.spectrum, !context.isCancelled() else { return 0 }
+    do {
+        if context.usesDenseWindows {
+            try spectrum.append(Array(UnsafeBufferPointer(start: samples, count: Int(frames) * Int(channels))),
+                                isCancelled: context.isCancelled)
+        } else {
+            for frame in 0..<Int(frames) {
+                if context.isCancelled() { throw CancellationError() }
+                let absoluteFrame = startFrame + UInt64(frame)
+                let block = absoluteFrame / UInt64(context.fftSize)
+                guard block % context.sparseBlockStride == 0 else { continue }
+                let sampleStart = frame * Int(channels)
+                context.sparseWindow.append(contentsOf: UnsafeBufferPointer(
+                    start: samples.advanced(by: sampleStart), count: Int(channels)))
+                if absoluteFrame % UInt64(context.fftSize) == UInt64(context.fftSize - 1) {
+                    try spectrum.append(context.sparseWindow, isCancelled: context.isCancelled)
+                    context.sparseWindow.removeAll(keepingCapacity: true)
+                }
+            }
+        }
+        return 1
+    } catch {
+        context.error = error
+        return 0
+    }
+}
+
+@_cdecl("sourceCheckFLACIsCancelled")
+private func sourceCheckFLACIsCancelled(_ rawContext: UnsafeMutableRawPointer?) -> Int32 {
+    guard let rawContext else { return 1 }
+    let context = Unmanaged<SourceCheckFLACSpectrumContext>.fromOpaque(rawContext).takeUnretainedValue()
+    return context.isCancelled() ? 1 : 0
+}
+
 private func sourceCheckAnalyzeFLACDescriptor(_ descriptor: Int32, maximumFrames: Int64) throws -> [[Float]] {
     var before = stat()
     var magic = [UInt8](repeating: 0, count: 4)
@@ -26,78 +211,20 @@ private func sourceCheckAnalyzeFLACDescriptor(_ descriptor: Int32, maximumFrames
           pread(descriptor, &magic, 4, 0) == 4, magic == [0x66, 0x4c, 0x61, 0x43] else {
         throw SourceCheckMetadataError.invalidFile
     }
-    let context = SourceCheckAudioReadContext(descriptor: descriptor, size: before.st_size, isCancelled: { Task.isCancelled })
+    let context = SourceCheckFLACSpectrumContext()
     let pointer = Unmanaged.passUnretained(context).toOpaque()
-    var file: AudioFileID?
-    guard AudioFileOpenWithCallbacks(pointer, sourceCheckAudioRead, nil, sourceCheckAudioSize, nil, kAudioFileFLACType, &file) == noErr,
-          let file else {
-        if Task.isCancelled { throw CancellationError() }
-        throw SourceCheckMetadataError.invalidFile
-    }
-    defer { AudioFileClose(file) }
-    var ext: ExtAudioFileRef?
-    guard ExtAudioFileWrapAudioFileID(file, false, &ext) == noErr, let ext else {
-        throw SourceCheckMetadataError.invalidFile
-    }
-    defer { ExtAudioFileDispose(ext) }
-    var source = AudioStreamBasicDescription()
-    var propertySize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-    guard ExtAudioFileGetProperty(ext, kExtAudioFileProperty_FileDataFormat, &propertySize, &source) == noErr,
-          source.mSampleRate > 0, source.mSampleRate <= 655350,
-          (1...8).contains(source.mChannelsPerFrame) else { throw SourceCheckMetadataError.invalidFile }
-    var frameLength: Int64 = 0
-    propertySize = UInt32(MemoryLayout<Int64>.size)
-    guard ExtAudioFileGetProperty(ext, kExtAudioFileProperty_FileLengthFrames, &propertySize, &frameLength) == noErr,
-          frameLength > 0, frameLength <= maximumFrames else { throw SourceCheckMetadataError.invalidFile }
-    let channels = Int(source.mChannelsPerFrame)
-    var client = AudioStreamBasicDescription(mSampleRate: source.mSampleRate, mFormatID: kAudioFormatLinearPCM,
-        mFormatFlags: kAudioFormatFlagsNativeFloatPacked,
-        mBytesPerPacket: UInt32(channels * 4), mFramesPerPacket: 1,
-        mBytesPerFrame: UInt32(channels * 4), mChannelsPerFrame: UInt32(channels),
-        mBitsPerChannel: 32, mReserved: 0)
-    guard ExtAudioFileSetProperty(ext, kExtAudioFileProperty_ClientDataFormat,
-          UInt32(MemoryLayout<AudioStreamBasicDescription>.size), &client) == noErr else {
-        throw SourceCheckMetadataError.unavailable
-    }
-    let fftSize = frameLength >= 2048 ? 2048 : 512
-    let maximumColumns = 2048
-    let denseWindowLimit = Int64(fftSize + 256 * (maximumColumns - 1))
-    let usesDenseWindows = frameLength <= denseWindowLimit
-    let spectrum = try SourceCheckStreamingSpectrum(
-        fftSize: fftSize,
-        hopSize: usesDenseWindows ? 256 : fftSize,
-        maxColumns: maximumColumns,
-        channels: channels
+    var sampleRate: UInt32 = 0
+    var channels: UInt32 = 0
+    var frameLength: UInt64 = 0
+    let status = sourceCheckFLACDecodeDescriptor(
+        descriptor, UInt64(maximumFrames), 4096, pointer,
+        sourceCheckFLACPrepareSpectrum, sourceCheckFLACReceiveSpectrumSamples,
+        sourceCheckFLACIsCancelled, &sampleRate, &channels, &frameLength
     )
-    let sparseBlockStride = usesDenseWindows
-        ? 1
-        : max(1, Int(ceil(Double(frameLength) / Double(fftSize * maximumColumns))))
-    let chunkFrames = 4096
-    var samples = [Float](repeating: 0, count: chunkFrames * channels)
-    var total: Int64 = 0
-    while total < frameLength {
-        if Task.isCancelled { throw CancellationError() }
-        var frames = UInt32(min(Int64(chunkFrames), frameLength - total))
-        let status = samples.withUnsafeMutableBytes { bytes -> OSStatus in
-            var list = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: UInt32(channels), mDataByteSize: UInt32(bytes.count), mData: bytes.baseAddress))
-            return ExtAudioFileRead(ext, &frames, &list)
-        }
-        if Task.isCancelled { throw CancellationError() }
-        guard status == noErr, !context.readFailed, frames > 0 else { throw SourceCheckMetadataError.invalidFile }
-        let decodedFrames = Int(frames)
-        if usesDenseWindows {
-            try spectrum.append(Array(samples.prefix(decodedFrames * channels)), isCancelled: { Task.isCancelled })
-        } else {
-            let blocks = decodedFrames / fftSize
-            let blockBase = Int(total / Int64(fftSize))
-            for block in 0..<blocks where (blockBase + block) % sparseBlockStride == 0 {
-                let start = block * fftSize * channels
-                let end = start + fftSize * channels
-                try spectrum.append(Array(samples[start..<end]), isCancelled: { Task.isCancelled })
-            }
-        }
-        total += Int64(frames)
-    }
+    if context.isCancelled() || status == 1 { throw CancellationError() }
+    if let error = context.error { throw error }
+    guard status == 0, sampleRate > 0, sampleRate == context.sampleRate, (1...8).contains(channels), frameLength > 0,
+          let spectrum = context.spectrum else { throw SourceCheckMetadataError.invalidFile }
     var after = stat()
     guard fstat(descriptor, &after) == 0, before.st_size == after.st_size,
           before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec,
@@ -339,32 +466,6 @@ enum SourceCheckBandPower {
     }
 }
 
-private final class SourceCheckAudioReadContext {
-    let descriptor: Int32
-    let size: Int64
-    let isCancelled: () -> Bool
-    var readFailed = false
-    init(descriptor: Int32, size: Int64, isCancelled: @escaping () -> Bool) {
-        self.descriptor = descriptor
-        self.size = size
-        self.isCancelled = isCancelled
-    }
-}
-
-private let sourceCheckAudioRead: AudioFile_ReadProc = { opaque, position, requested, buffer, actual in
-    let context = Unmanaged<SourceCheckAudioReadContext>.fromOpaque(opaque).takeUnretainedValue()
-    actual.pointee = 0
-    guard !context.isCancelled(), position >= 0 else { context.readFailed = true; return -1 }
-    let result = pread(context.descriptor, buffer, Int(requested), off_t(position))
-    guard result >= 0 else { context.readFailed = true; return -1 }
-    actual.pointee = UInt32(result)
-    return noErr
-}
-
-private let sourceCheckAudioSize: AudioFile_GetSizeProc = { opaque in
-    Unmanaged<SourceCheckAudioReadContext>.fromOpaque(opaque).takeUnretainedValue().size
-}
-
 @MainActor
 final class SourceCheckMediaFolderAuthorizationService: SourceCheckFolderAuthorizing {
     static let storageKey = "com.audioforge.studio.agent-control.authorized-media.v1"
@@ -582,7 +683,7 @@ final class SourceCheckMediaFolderAuthorizationService: SourceCheckFolderAuthori
     // The receiver gets bounded interleaved Float32 chunks. Discard prior chunks if this throws.
     func decodeFLAC(for id: String, chunkFrames: Int, maximumFrames: Int,
                     isCancelled: @escaping () -> Bool = { false },
-                    receive: ([Float]) throws -> Void) throws -> SourceCheckDecodedFormat {
+                    receive: @escaping ([Float]) throws -> Void) throws -> SourceCheckDecodedFormat {
         guard (1...8192).contains(chunkFrames), (1...100_000_000).contains(maximumFrames) else {
             throw SourceCheckMetadataError.unavailable
         }
@@ -594,61 +695,32 @@ final class SourceCheckMediaFolderAuthorizationService: SourceCheckFolderAuthori
                   pread(descriptor, &magic, 4, 0) == 4, magic == [0x66, 0x4c, 0x61, 0x43] else {
                 throw SourceCheckMetadataError.invalidFile
             }
-            let context = SourceCheckAudioReadContext(descriptor: descriptor, size: before.st_size, isCancelled: isCancelled)
+            let context = SourceCheckFLACDecodeContext(
+                chunkFrames: chunkFrames, maximumFrames: maximumFrames,
+                isCancelled: isCancelled, receive: receive
+            )
             let pointer = Unmanaged.passUnretained(context).toOpaque()
-            var file: AudioFileID?
-            guard AudioFileOpenWithCallbacks(pointer, sourceCheckAudioRead, nil, sourceCheckAudioSize, nil, kAudioFileFLACType, &file) == noErr,
-                  let file = file else {
-                if isCancelled() { throw CancellationError() }
+            var sampleRate: UInt32 = 0
+            var channels: UInt32 = 0
+            var totalFrames: UInt64 = 0
+            let status = sourceCheckFLACDecodeDescriptor(
+                descriptor, UInt64(maximumFrames), UInt32(chunkFrames), pointer,
+                sourceCheckFLACPrepareDecodedSamples, sourceCheckFLACReceiveDecodedSamples,
+                sourceCheckFLACIsDecodeCancelled, &sampleRate, &channels, &totalFrames
+            )
+            if isCancelled() || status == 1 { throw CancellationError() }
+            if let error = context.error { throw error }
+            guard status == 0, sampleRate == context.sampleRate, channels == context.channels,
+                  totalFrames == context.totalFrames, totalFrames > 0 else {
                 throw SourceCheckMetadataError.invalidFile
             }
-            defer { AudioFileClose(file) }
-            var ext: ExtAudioFileRef?
-            guard ExtAudioFileWrapAudioFileID(file, false, &ext) == noErr, let ext = ext else {
-                throw SourceCheckMetadataError.invalidFile
-            }
-            defer { ExtAudioFileDispose(ext) }
-            var source = AudioStreamBasicDescription()
-            var propertySize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-            guard ExtAudioFileGetProperty(ext, kExtAudioFileProperty_FileDataFormat, &propertySize, &source) == noErr,
-                  source.mSampleRate > 0, source.mSampleRate <= 655350,
-                  (1...8).contains(source.mChannelsPerFrame) else { throw SourceCheckMetadataError.invalidFile }
-            let channels = Int(source.mChannelsPerFrame)
-            var frameLength: Int64 = 0
-            propertySize = UInt32(MemoryLayout<Int64>.size)
-            guard ExtAudioFileGetProperty(ext, kExtAudioFileProperty_FileLengthFrames, &propertySize, &frameLength) == noErr,
-                  frameLength > 0, frameLength <= maximumFrames else { throw SourceCheckMetadataError.invalidFile }
-            var client = AudioStreamBasicDescription(mSampleRate: source.mSampleRate, mFormatID: kAudioFormatLinearPCM,
-                mFormatFlags: kAudioFormatFlagsNativeFloatPacked,
-                mBytesPerPacket: UInt32(channels * 4), mFramesPerPacket: 1,
-                mBytesPerFrame: UInt32(channels * 4), mChannelsPerFrame: UInt32(channels),
-                mBitsPerChannel: 32, mReserved: 0)
-            guard ExtAudioFileSetProperty(ext, kExtAudioFileProperty_ClientDataFormat,
-                  UInt32(MemoryLayout<AudioStreamBasicDescription>.size), &client) == noErr else {
-                throw SourceCheckMetadataError.unavailable
-            }
-            var samples = [Float](repeating: 0, count: chunkFrames * channels)
-            var total: Int64 = 0
-            while total < frameLength {
-                guard !isCancelled() else { throw CancellationError() }
-                var frames = UInt32(min(Int64(chunkFrames), frameLength - total))
-                let status = samples.withUnsafeMutableBytes { bytes -> OSStatus in
-                    var list = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: UInt32(channels), mDataByteSize: UInt32(bytes.count), mData: bytes.baseAddress))
-                    return ExtAudioFileRead(ext, &frames, &list)
-                }
-                if isCancelled() { throw CancellationError() }
-                guard status == noErr, !context.readFailed, frames > 0 else { throw SourceCheckMetadataError.invalidFile }
-                total += Int64(frames)
-                try receive(Array(samples.prefix(Int(frames) * channels)))
-            }
-            guard !isCancelled() else { throw CancellationError() }
             var after = stat()
             guard fstat(descriptor, &after) == 0, before.st_size == after.st_size,
                   before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec,
                   before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec,
                   before.st_ctimespec.tv_sec == after.st_ctimespec.tv_sec,
                   before.st_ctimespec.tv_nsec == after.st_ctimespec.tv_nsec else { throw SourceCheckMetadataError.invalidFile }
-            return SourceCheckDecodedFormat(sampleRate: source.mSampleRate, channels: channels)
+            return SourceCheckDecodedFormat(sampleRate: Double(sampleRate), channels: Int(channels))
         }
     }
 

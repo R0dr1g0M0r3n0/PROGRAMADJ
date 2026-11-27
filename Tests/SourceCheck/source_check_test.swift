@@ -5,6 +5,11 @@ import UniformTypeIdentifiers
 enum SourceCheckTests {
     @MainActor
     static func main() async {
+        if CommandLine.arguments.contains("--flac-decode-only") {
+            testFLACDecoderHelperUsesLibFLAC()
+            print("FLAC decode helper passed")
+            return
+        }
         testCompactSourceFacts()
         testCompactLayout()
         testSpekDemoScale()
@@ -14,6 +19,7 @@ enum SourceCheckTests {
         testBandPower()
         testSelectedFLACPresentation()
         testSpectrumRequestIsolation()
+        testFLACDecoderHelperUsesLibFLAC()
         await testFLACStreamInfo()
         testFLACStreamInfo48kStereo24Bit()
         testFLACAuthorization()
@@ -374,6 +380,92 @@ enum SourceCheckTests {
         access.resolvedURL = folder
         expect((try? grouped.flacStreamInfo(for: folderItem.id)) == nil, "folder reads reject symlink replacement")
         expect(access.acquiredURLs == access.releasedURLs, "FLAC reads must balance scoped access")
+    }
+
+    @MainActor
+    private static func testFLACDecoderHelperUsesLibFLAC() {
+        expect(!SourceCheckFLACDecoder.runtimeVersion.isEmpty,
+               "the FLAC decode helper must use the linked libFLAC runtime")
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let fixture = root.appendingPathComponent("TestFixtures/SourceCheck/synthetic-tone.flac")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("tone.flac")
+        try! FileManager.default.copyItem(at: fixture, to: file)
+        let suite = "SourceCheckFLACDecodeOnly.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let access = RecordingSourceCheckBookmarkAccess()
+        access.resolvedURL = file
+        let service = SourceCheckMediaFolderAuthorizationService(
+            filePicker: FixedSourceCheckFilePicker(url: file), bookmarkAccess: access, defaults: defaults
+        )
+        let item = try! service.authorizeFile()
+        var decoded: [Float] = []
+        var chunkCount = 0
+        let format = try! service.decodeFLAC(for: item.id, chunkFrames: 73, maximumFrames: 1000) { samples in
+            expect(samples.count <= 73, "libFLAC decoder must respect the requested frame chunk limit")
+            chunkCount += 1
+            decoded.append(contentsOf: samples)
+        }
+        expect(format.sampleRate == 8000 && format.channels == 1 && decoded.count == 800,
+               "libFLAC decoder must return the full synthetic FLAC stream and format")
+        expect(chunkCount > 1 && decoded.contains { abs($0) > 0.01 },
+               "libFLAC decoder must deliver bounded, non-silent sample chunks")
+        expect(access.acquiredURLs == access.releasedURLs,
+               "libFLAC decoding must balance authorized security-scoped access")
+        expect((try? service.decodeFLAC(for: item.id, chunkFrames: 73, maximumFrames: 500) { _ in }) == nil,
+               "libFLAC decoder must reject streams above the caller frame limit")
+
+        let fixture24Bit = root.appendingPathComponent("TestFixtures/SourceCheck/streaminfo-48khz-stereo-24bit.flac")
+        let file24Bit = folder.appendingPathComponent("stereo-24bit.flac")
+        try! FileManager.default.copyItem(at: fixture24Bit, to: file24Bit)
+        let suite24Bit = "SourceCheckFLACDecode24Bit.\(UUID().uuidString)"
+        let defaults24Bit = UserDefaults(suiteName: suite24Bit)!
+        defer { defaults24Bit.removePersistentDomain(forName: suite24Bit) }
+        let access24Bit = RecordingSourceCheckBookmarkAccess()
+        access24Bit.resolvedURL = file24Bit
+        let service24Bit = SourceCheckMediaFolderAuthorizationService(
+            filePicker: FixedSourceCheckFilePicker(url: file24Bit), bookmarkAccess: access24Bit, defaults: defaults24Bit
+        )
+        let item24Bit = try! service24Bit.authorizeFile()
+        var stereoSamples: [Float] = []
+        let stereoFormat = try! service24Bit.decodeFLAC(for: item24Bit.id, chunkFrames: 4096, maximumFrames: 60_000) {
+            stereoSamples.append(contentsOf: $0)
+        }
+        expect(stereoFormat.sampleRate == 48_000 && stereoFormat.channels == 2 && stereoSamples.count == 120_000,
+               "libFLAC must decode the full 48 kHz stereo 24-bit FLAC")
+        expect(stereoSamples.allSatisfy(\.isFinite) && stereoSamples.contains { abs($0) > 0.01 },
+               "24-bit FLAC output must be finite and contain measured audio")
+        expect(access24Bit.acquiredURLs == access24Bit.releasedURLs,
+               "24-bit FLAC decoding must balance authorized security-scoped access")
+
+        // 128 lossless 24-bit stereo frames, alternating (0.5, -0.25) and (-0.5, 0.25).
+        // Distinct channels make interleaving, sign, scaling and channel order observable.
+        let knownStereo = Data(base64Encoded: "ZkxhQwAAACIQABAAAABZAABZAfQDcAAAAICA2InYniOgn/dmTAqqxLjrhAAAKCAAAAByZWZlcmVuY2UgbGliRkxBQyAxLjUuMCAyMDI1MDIxMQAAAAD/+GSMAH85QQAABedABwAmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZoIAABPnQAcAJmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmaloQ==")!
+        let knownFile = folder.appendingPathComponent("known-stereo.flac")
+        try! knownStereo.write(to: knownFile)
+        let knownSuite = "SourceCheckKnownStereo.\(UUID().uuidString)"
+        let knownDefaults = UserDefaults(suiteName: knownSuite)!
+        defer { knownDefaults.removePersistentDomain(forName: knownSuite) }
+        let knownAccess = RecordingSourceCheckBookmarkAccess()
+        knownAccess.resolvedURL = knownFile
+        let knownService = SourceCheckMediaFolderAuthorizationService(
+            filePicker: FixedSourceCheckFilePicker(url: knownFile), bookmarkAccess: knownAccess, defaults: knownDefaults
+        )
+        let knownItem = try! knownService.authorizeFile()
+        var knownSamples: [Float] = []
+        let knownFormat = try! knownService.decodeFLAC(for: knownItem.id, chunkFrames: 17, maximumFrames: 128) {
+            knownSamples.append(contentsOf: $0)
+        }
+        expect(knownFormat.channels == 2 && knownSamples.count == 256, "known stereo fixture must decode 128 frames")
+        for frame in 0..<128 {
+            let sign: Float = frame.isMultiple(of: 2) ? 1 : -1
+            expect(abs(knownSamples[frame * 2] - sign * 0.5) < 0.000001, "left channel must retain its known 24-bit value")
+            expect(abs(knownSamples[frame * 2 + 1] + sign * 0.25) < 0.000001, "right channel must retain its known 24-bit value")
+        }
+        expect(knownAccess.acquiredURLs == knownAccess.releasedURLs, "known stereo decoding must balance authorized access")
     }
 
     @MainActor
