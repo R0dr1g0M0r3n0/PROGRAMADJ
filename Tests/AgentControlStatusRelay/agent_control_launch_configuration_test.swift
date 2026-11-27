@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 @main
 enum AgentControlLaunchConfigurationTests {
@@ -21,6 +22,20 @@ enum AgentControlLaunchConfigurationTests {
         expect(combinedFailure.localizedDescription.contains("launchd cleanup failed"),
                "combined round-trip failure must preserve the cleanup error")
         let production = AgentControlLaunchConfiguration.production
+        var fixtureCode: SecStaticCode?
+        let fixtureCodeStatus = SecStaticCodeCreateWithPath(statusEndpointExecutableURL as CFURL, [], &fixtureCode)
+        guard fixtureCodeStatus == errSecSuccess, let fixtureCode else {
+            fail("could not inspect signed status endpoint fixture: \(fixtureCodeStatus)")
+        }
+        var signingInformation: CFDictionary?
+        let signingStatus = SecCodeCopySigningInformation(fixtureCode, SecCSFlags(rawValue: kSecCSSigningInformation), &signingInformation)
+        guard signingStatus == errSecSuccess,
+              let identifier = (signingInformation as? [String: Any])?[kSecCodeInfoIdentifier as String] as? String else {
+            fail("could not read signed status endpoint fixture identifier: \(signingStatus)")
+        }
+        guard identifier == production.appIdentifier else {
+            fail("signed status endpoint fixture identifier \(identifier) does not match app identifier \(production.appIdentifier)")
+        }
         expect(production.registrationService == "com.audioforge.studio.agent-control.registration",
                "production registration Mach name must remain unchanged")
         expect(production.commandService == "com.audioforge.studio.agent-control.commands",
