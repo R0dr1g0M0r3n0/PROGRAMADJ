@@ -22,6 +22,9 @@ struct RestorationWorkspaceView: View {
     @State private var history: RestorationHistory?
     @State private var sourceName: String?
     @State private var gainDecibels = 0.0
+    @State private var lowPassCutoffText = "2000"
+    @State private var lowPassFFTSize = 1024
+    @State private var lowPassOverlap = 4
     @State private var isLoading = false
     @State private var importerPresented = false
     @State private var errorMessage: String?
@@ -38,7 +41,7 @@ struct RestorationWorkspaceView: View {
             .padding(20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             Divider().overlay(Color.white.opacity(0.08))
-            sidePanel
+            ScrollView { sidePanel }
                 .frame(width: 280)
                 .background(Color.black.opacity(0.22))
         }
@@ -131,16 +134,21 @@ struct RestorationWorkspaceView: View {
                 .font(.system(size: 11))
                 Slider(value: $gainDecibels, in: -24...12, step: 0.5)
                     .accessibilityLabel("Ganancia en decibelios")
-                HStack {
-                    Button("Previsualizar") { previewGain() }
-                    Button("Aprobar") { approve() }
-                        .disabled(history?.pending == nil)
-                    Button("Descartar") { discard() }
-                        .disabled(history?.pending == nil)
-                }
-                .font(.system(size: 11))
+                Button("Previsualizar") { previewOperation(.gain(decibels: gainDecibels)) }
+                    .accessibilityLabel("Previsualizar ganancia")
+                    .font(.system(size: 11))
             }
-            .disabled(history == nil)
+            .disabled(history == nil || isLoading)
+
+            lowPassControls
+                .disabled(history == nil || isLoading)
+
+            HStack {
+                Button("Aprobar") { approve() }
+                Button("Descartar") { discard() }
+            }
+            .font(.system(size: 11))
+            .disabled(history?.pending == nil || isLoading)
 
             Divider().overlay(Color.white.opacity(0.08))
             HStack {
@@ -157,18 +165,52 @@ struct RestorationWorkspaceView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     historyRow("Original", isCurrent: history.steps.isEmpty && history.pending == nil)
                     ForEach(Array(history.steps.enumerated()), id: \.offset) { index, step in
-                        historyRow(step.title, isCurrent: index == history.steps.count - 1 && history.pending == nil)
+                        historyRow(historyTitle(step), isCurrent: index == history.steps.count - 1 && history.pending == nil)
                     }
                     if let pending = history.pending {
-                        historyRow("\(pending.operation.title) · pendiente", isCurrent: true, isPending: true)
+                        historyRow("\(historyTitle(pending.operation)) · pendiente", isCurrent: true, isPending: true)
                     }
                 }
             } else {
                 Text("Abrí un audio para empezar.").font(.system(size: 11)).foregroundStyle(.secondary)
             }
-            Spacer()
         }
         .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var lowPassControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Paso bajo espectral").font(.system(size: 12, weight: .semibold))
+            HStack {
+                Text("Corte (Hz)")
+                Spacer()
+                TextField("Corte (Hz)", text: $lowPassCutoffText)
+                    .labelsHidden()
+                    .accessibilityLabel("Frecuencia de corte en hercios")
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 90)
+                    .onSubmit { previewLowPass() }
+            }
+            Picker("Tamaño FFT", selection: $lowPassFFTSize) {
+                ForEach((4...14).map { 1 << $0 }, id: \.self) { size in
+                    Text(verbatim: String(size)).tag(size)
+                }
+            }
+            Picker("Solapamiento", selection: $lowPassOverlap) {
+                ForEach(RestorationSTFTSettings.overlaps.sorted(), id: \.self) { overlap in
+                    Text("\(overlap)×").tag(overlap)
+                }
+            }
+            Button("Previsualizar") { previewLowPass() }
+                .accessibilityLabel("Previsualizar paso bajo espectral")
+        }
+        .font(.system(size: 11))
+    }
+
+    private func historyTitle(_ operation: RestorationOperation) -> String {
+        guard case let .lowPass(settings) = operation else { return operation.title }
+        return "\(operation.title) · FFT \(settings.framing.fftSize) · \(settings.framing.overlap)×"
     }
 
     private func historyRow(_ title: String, isCurrent: Bool, isPending: Bool = false) -> some View {
@@ -214,13 +256,29 @@ struct RestorationWorkspaceView: View {
             processedPeak = peakLabel(candidate.processedAudio)
             errorMessage = nil
             if wasPlaying { preview.switchSource(to: preview.source, history: candidate) }
+        } catch let RestorationHistoryError.engine(error) {
+            errorMessage = "\(error.message) (código \(error.code))"
         } catch {
             errorMessage = "No se pudo aplicar el paso: \(error)"
         }
     }
 
-    private func previewGain() {
-        mutateHistory { try $0.preview(.gain(decibels: gainDecibels), using: RestorationEngineProcessor.process) }
+    private func previewLowPass() {
+        guard let sampleRate = history?.original.sampleRate, !isLoading else { return }
+        let nyquist = sampleRate / 2
+        let input = lowPassCutoffText.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",", with: ".")
+        guard let cutoffHz = Double(input), cutoffHz < nyquist,
+              let framing = RestorationSTFTSettings(fftSize: lowPassFFTSize, overlap: lowPassOverlap),
+              let settings = RestorationLowPassSettings(framing: framing, cutoffHz: cutoffHz) else {
+            errorMessage = "Usá un corte mayor que 0 y menor que \(nyquist.formatted()) Hz."
+            return
+        }
+        previewOperation(.lowPass(settings: settings))
+    }
+
+    private func previewOperation(_ operation: RestorationOperation) {
+        mutateHistory { try $0.preview(operation, using: RestorationEngineProcessor.process) }
     }
 
     private func approve() { mutateHistory { try $0.approvePending() } }

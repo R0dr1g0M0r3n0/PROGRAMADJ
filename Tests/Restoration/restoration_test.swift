@@ -21,6 +21,7 @@ enum RestorationTests {
         try testEngineErrorsPropagateWithoutChangingHistory()
         try testLowPassSerialization()
         try testLowPassReplayThroughEngine()
+        try testLowPassPreviewKeepsOriginalAvailableForAB()
         try testLowPassErrorLeavesHistoryUnchanged()
         print("RestorationTests passed")
     }
@@ -432,6 +433,35 @@ enum RestorationTests {
         expect(sameSampleBits(history.current, filteredThenGained) && history.steps == [operation, gain],
                "redo reproduces the entire chain bit-identically in order")
         expect(sameSampleBits(history.original, original), "original sample bits were never changed")
+    }
+
+    private static func testLowPassPreviewKeepsOriginalAvailableForAB() throws {
+        let original = synthesizedStereo(frames: 2_048)
+        let process = RestorationEngineProcessor.process
+        var history = RestorationHistory(original: original)
+        let framing = RestorationSTFTSettings(fftSize: 256, overlap: 4)!
+        let settings = RestorationLowPassSettings(framing: framing, cutoffHz: 2_000)!
+        try history.preview(.lowPass(settings: settings), using: process)
+
+        let output = RecordingPreviewOutput()
+        let controller = RestorationPreviewController(output: output)
+        controller.play(.original, history: history)
+        expect(output.buffers.last?.right == original.channel(1),
+               "Original plays the unfiltered samples during a pending low-pass preview")
+
+        output.elapsedTime = 32.0 / original.sampleRate
+        controller.switchSource(to: .processed, history: history)
+        let processed = Array(history.processedAudio.channel(1).dropFirst(32))
+        let originalTail = Array(original.channel(1).dropFirst(32))
+        expect(controller.positionFrame == 32 && output.buffers.last?.right == processed &&
+               processed != originalTail, "Processed plays the low-pass candidate at the same position")
+
+        history.discardPending()
+        controller.switchSource(to: .processed, history: history)
+        expect(controller.positionFrame == 32 && output.buffers.last?.right == originalTail,
+               "discard resumes the approved audio at the same position")
+        expect(history.steps.isEmpty && sameSampleBits(history.original, original),
+               "audition and discard leave history and Original unchanged")
     }
 
     private static func testLowPassErrorLeavesHistoryUnchanged() throws {
