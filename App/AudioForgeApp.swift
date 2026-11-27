@@ -78,6 +78,7 @@ private struct AnalysisWorkbench: View {
     @StateObject private var playback = PlaybackController()
     @ObservedObject private var sourceCheckStateOwner: SourceCheckStateOwner
     @State private var navigation = AnalysisWorkbenchNavigationState()
+    @State private var workspace: CrossMusicWorkspace = .sourceCheck
     @State private var presentation: AnalysisPresentation?
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -101,10 +102,15 @@ private struct AnalysisWorkbench: View {
         VStack(spacing: 0) {
             header
             Divider().overlay(Color.white.opacity(0.08))
-            HStack(spacing: 0) {
-                sourceCheckExplorer
-                Divider().overlay(Color.white.opacity(0.08))
-                SourceCheckView(stateOwner: sourceCheckStateOwner)
+            switch workspace {
+            case .sourceCheck:
+                HStack(spacing: 0) {
+                    sourceCheckExplorer
+                    Divider().overlay(Color.white.opacity(0.08))
+                    SourceCheckView(stateOwner: sourceCheckStateOwner)
+                }
+            case .restoration:
+                RestorationWorkspaceView()
             }
         }
         .background(Color(red: 0.055, green: 0.071, blue: 0.09))
@@ -210,33 +216,41 @@ private struct AnalysisWorkbench: View {
                 .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(Color.cyan)
             VStack(alignment: .leading, spacing: 3) {
-            Text("SOURCE CHECK").font(.system(size: 11, weight: .bold, design: .rounded)).tracking(1.5)
+            Text(workspace.label.uppercased()).font(.system(size: 11, weight: .bold, design: .rounded)).tracking(1.5)
                 Text(presentation?.title ?? "Cross Music Editor")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.white.opacity(0.66))
                     .lineLimit(1)
             }
-            Spacer()
-            HStack(spacing: 3) {
-                ForEach(SourceCheckMode.allCases) { mode in
-                    Button { sourceCheckStateOwner.selectMode(mode) } label: {
-                        Text(mode.label)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(sourceCheckStateOwner.stateStore.mode == mode ? Color.black : Color.white)
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(sourceCheckStateOwner.stateStore.mode == mode ? Color.cyan : Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(mode.label)
-                    .accessibilityAddTraits(sourceCheckStateOwner.stateStore.mode == mode ? .isSelected : [])
-                }
+            Picker("Workspace", selection: $workspace) {
+                ForEach(CrossMusicWorkspace.allCases) { Text($0.label).tag($0) }
             }
-            .padding(3)
+            .pickerStyle(.segmented)
             .fixedSize()
-            .background(Color.white.opacity(0.08))
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Modo de Source Check")
+            .accessibilityLabel("Workspace")
+            Spacer()
+            if workspace == .sourceCheck {
+                HStack(spacing: 3) {
+                    ForEach(SourceCheckMode.allCases) { mode in
+                        Button { sourceCheckStateOwner.selectMode(mode) } label: {
+                            Text(mode.label)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(sourceCheckStateOwner.stateStore.mode == mode ? Color.black : Color.white)
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(sourceCheckStateOwner.stateStore.mode == mode ? Color.cyan : Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(mode.label)
+                        .accessibilityAddTraits(sourceCheckStateOwner.stateStore.mode == mode ? .isSelected : [])
+                    }
+                }
+                .padding(3)
+                .fixedSize()
+                .background(Color.white.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Modo de Source Check")
+            }
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 16)

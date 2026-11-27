@@ -11,7 +11,20 @@ typedef NS_ENUM(NSInteger, AudioForgeBridgeErrorCode) {
     AudioForgeBridgeErrorCodeInvalidCancellationToken = 4,
     AudioForgeBridgeErrorCodeInvalidTimeTransform = 5,
     AudioForgeBridgeErrorCodeAnalysisFailed = 6,
+    AudioForgeBridgeErrorCodeOutOfMemory = 7,
+    AudioForgeBridgeErrorCodeSpectralOperationFailed = 8,
 };
+
+/// Per-frame spectral operation for STFT processing. `real` and `imaginary`
+/// hold bins 0..fftSize/2 (`binCount` = fftSize/2 + 1) of the unnormalized DFT
+/// of one Hann-windowed frame and may be edited in place. Called synchronously
+/// on the caller's thread; the pointers must not be retained, and the block
+/// must not throw. Return NO to abort processing.
+typedef BOOL (^AudioForgeBridgeSpectrumBlock)(float *real,
+                                              float *imaginary,
+                                              uint32_t binCount,
+                                              uint32_t channelIndex,
+                                              uint64_t frameIndex);
 
 @interface AudioForgeBridgeAnalysis : NSObject
 
@@ -104,6 +117,29 @@ typedef NS_ENUM(NSInteger, AudioForgeBridgeErrorCode) {
                        startFrame:(uint64_t)startFrame
                      drawnSamples:(NSData *)drawnSamples
                             error:(NSError * _Nullable * _Nullable)error;
+/// Multiplies every interleaved float sample by a finite linear gain through
+/// the Engine and returns a new buffer. The input is never modified or retained.
++ (nullable NSData *)applyGainToSamples:(NSData *)interleavedSamples
+                             frameCount:(uint64_t)frameCount
+                           channelCount:(uint32_t)channelCount
+                             sampleRate:(uint32_t)sampleRate
+                                   gain:(float)gain
+                                  error:(NSError * _Nullable * _Nullable)error;
+/// Runs Engine STFT analysis and weighted overlap-add resynthesis over a copy
+/// of interleaved float samples and returns a new buffer of the same length.
+/// `overlap` is fftSize / hop (4, 8 or 16); fftSize is a power of two in
+/// 16...16384. With a nil `spectrumBlock` the result reproduces the input
+/// within float rounding. The input is never modified or retained. Errors:
+/// InvalidArgument for invalid parameters or non-finite input, OutOfMemory,
+/// and SpectralOperationFailed when the block aborts or yields non-finite bins.
++ (nullable NSData *)processSTFTSamples:(NSData *)interleavedSamples
+                             frameCount:(uint64_t)frameCount
+                           channelCount:(uint32_t)channelCount
+                             sampleRate:(uint32_t)sampleRate
+                                fftSize:(uint32_t)fftSize
+                                overlap:(uint32_t)overlap
+                          spectrumBlock:(nullable NS_NOESCAPE AudioForgeBridgeSpectrumBlock)spectrumBlock
+                                  error:(NSError * _Nullable * _Nullable)error;
 
 @end
 

@@ -1,0 +1,459 @@
+import AVFoundation
+import Foundation
+
+@main
+@MainActor
+enum RestorationTests {
+    static func main() throws {
+        try testAudioValidation()
+        try testGainOperationValidation()
+        try testPreviewApproveDiscardKeepsOriginal()
+        try testUndoRedoReplayExactSamples()
+        try testInvalidOperationsLeaveHistoryUnchanged()
+        try testProcessorFormatChangeIsRejected()
+        try testPreviewSchedulesInMemoryBuffers()
+        try testSwitchingSourceKeepsPositionAndIgnoresStaleCompletion()
+        try testPreviewOutputFailureStopsPlayback()
+        try testBoundedLoaderLeavesSourceBytesUnchanged()
+        try testSTFTSettingsValidation()
+        try testSTFTIdentityThroughEngineIsNonDestructive()
+        try testSTFTSpectrumHandlerReachesEngine()
+        try testEngineErrorsPropagateWithoutChangingHistory()
+        print("RestorationTests passed")
+    }
+
+    // MARK: Model
+
+    private static func testAudioValidation() throws {
+        expect(RestorationAudio(sampleRate: 48_000, channelCount: 2, samples: [0, 0, 0.5, -0.5]) != nil,
+               "valid stereo audio should be accepted")
+        expect(RestorationAudio(sampleRate: 48_000, channelCount: 2, samples: [0, 0, 0.5]) == nil,
+               "sample count must be a multiple of the channel count")
+        expect(RestorationAudio(sampleRate: 48_000, channelCount: 0, samples: []) == nil,
+               "zero channels must be rejected")
+        expect(RestorationAudio(sampleRate: 4_000, channelCount: 1, samples: [0]) == nil,
+               "sample rates below 8 kHz must be rejected")
+        expect(RestorationAudio(sampleRate: 48_000, channelCount: 1, samples: [.nan]) == nil,
+               "non-finite samples must be rejected")
+        expect(RestorationAudio(sampleRate: 48_000, channelCount: 2, samples: [0, 0, 0.5, -0.5])?.frameCount == 2,
+               "frame count is samples divided by channels")
+    }
+
+    private static func testGainOperationValidation() throws {
+        expect(RestorationOperation.gain(decibels: 0).linearGain == 1, "0 dB must be unity gain")
+        expect(abs((RestorationOperation.gain(decibels: -6.020_6).linearGain ?? 0) - 0.5) < 1e-4,
+               "-6.02 dB must be close to half amplitude")
+        expect(RestorationOperation.gain(decibels: .nan).linearGain == nil, "NaN gain must be invalid")
+        expect(RestorationOperation.gain(decibels: 30).linearGain == nil, "gain above the bounded range must be invalid")
+        expect(RestorationOperation.gain(decibels: -90).linearGain == nil, "gain below the bounded range must be invalid")
+    }
+
+    private static func testPreviewApproveDiscardKeepsOriginal() throws {
+        let original = stereo([0.5, -0.25, 1, 0, -1, 0.75])
+        var history = RestorationHistory(original: original)
+        expect(history.current == original && history.steps.isEmpty && history.pending == nil,
+               "a new history starts at Original with no steps")
+        expect(history.processedAudio == original, "without steps the processed audio equals Original")
+
+        let half = RestorationOperation.gain(decibels: -6)
+        try history.preview(half, using: scale)
+        expect(history.pending?.operation == half, "preview records the pending operation")
+        expect(history.pending?.audio.samples == original.samples.map { $0 * half.linearGain! },
+               "pending audio is the processed candidate")
+        expect(history.current == original && history.steps.isEmpty,
+               "preview must not change the approved state")
+        expect(history.processedAudio == history.pending?.audio, "audition uses the pending candidate")
+
+        history.discardPending()
+        expect(history.pending == nil && history.current == original && history.steps.isEmpty,
+               "discard drops only the pending candidate")
+
+        try history.preview(half, using: scale)
+        try history.approvePending()
+        expect(history.steps == [half] && history.pending == nil, "approve appends one ordered step")
+        expect(history.current.samples == original.samples.map { $0 * half.linearGain! },
+               "approved current audio matches the previewed candidate")
+        expect(history.original == original, "Original must never change")
+        expect(!history.canRedo && history.canUndo, "approve enables undo and leaves redo empty")
+    }
+
+    private static func testUndoRedoReplayExactSamples() throws {
+        let original = stereo([0.5, -0.25, 1, 0])
+        var history = RestorationHistory(original: original)
+        let first = RestorationOperation.gain(decibels: -6)
+        let second = RestorationOperation.gain(decibels: 3)
+        try history.preview(first, using: scale)
+        try history.approvePending()
+        let afterFirst = history.current
+        try history.preview(second, using: scale)
+        try history.approvePending()
+        let afterSecond = history.current
+        expect(history.steps == [first, second], "steps keep approval order")
+
+        try history.preview(.gain(decibels: -12), using: scale)
+        try history.undo(using: scale)
+        expect(history.pending == nil, "undo discards a pending candidate")
+        expect(history.current == afterFirst && history.steps == [first],
+               "undo restores the exact previous approved samples")
+        try history.undo(using: scale)
+        expect(history.current == original && history.steps.isEmpty && !history.canUndo,
+               "undo to Original restores the exact original samples")
+        try history.redo(using: scale)
+        try history.redo(using: scale)
+        expect(history.current == afterSecond && history.steps == [first, second] && !history.canRedo,
+               "redo reapplies the undone steps in order")
+
+        try history.undo(using: scale)
+        try history.preview(.gain(decibels: 1), using: scale)
+        try history.approvePending()
+        expect(!history.canRedo && history.steps == [first, .gain(decibels: 1)],
+               "approving a new step clears the redo stack")
+
+        var empty = RestorationHistory(original: original)
+        expectThrows(try empty.undo(using: scale), .nothingToUndo, "undo at Original must fail")
+        expectThrows(try empty.redo(using: scale), .nothingToRedo, "redo without undone steps must fail")
+        expectThrows(try empty.approvePending(), .noPendingPreview, "approve without preview must fail")
+    }
+
+    private static func testInvalidOperationsLeaveHistoryUnchanged() throws {
+        let original = stereo([0.5, -0.25])
+        var history = RestorationHistory(original: original)
+        try history.preview(.gain(decibels: -6), using: scale)
+        let before = history
+        expectThrows(try history.preview(.gain(decibels: .infinity), using: scale), .invalidOperation,
+                     "infinite gain must be rejected")
+        expectThrows(try history.preview(.gain(decibels: 40), using: scale), .invalidOperation,
+                     "out-of-range gain must be rejected")
+        expect(history == before, "a rejected preview must leave the history unchanged")
+    }
+
+    private static func testProcessorFormatChangeIsRejected() throws {
+        let original = stereo([0.5, -0.25, 1, 0])
+        var history = RestorationHistory(original: original)
+        let truncating: RestorationProcessor = { audio, _ in
+            RestorationAudio(sampleRate: audio.sampleRate, channelCount: audio.channelCount,
+                             samples: Array(audio.samples.prefix(2)))!
+        }
+        expectThrows(try history.preview(.gain(decibels: 1), using: truncating), .formatChanged,
+                     "a processor that changes duration must be rejected")
+        let failing: RestorationProcessor = { _, _ in throw TestFailure.simulated }
+        expectThrows(try history.preview(.gain(decibels: 1), using: failing), .processingFailed,
+                     "processor errors must surface as processing failures")
+        expect(history.pending == nil && history.current == original, "failed previews leave no candidate")
+    }
+
+    // MARK: Preview
+
+    private static func testPreviewSchedulesInMemoryBuffers() throws {
+        var history = RestorationHistory(original: stereo([0.5, -0.5, 0.25, -0.25, 1, -1]))
+        try history.preview(.gain(decibels: -6), using: scale)
+        let output = RecordingPreviewOutput()
+        let controller = RestorationPreviewController(output: output)
+
+        controller.play(.processed, history: history)
+        expect(controller.isPlaying && controller.source == .processed, "processed preview should start")
+        expect(output.buffers.count == 1, "play schedules exactly one in-memory buffer")
+        expect(output.buffers[0].left == history.processedAudio.channel(0) &&
+               output.buffers[0].right == history.processedAudio.channel(1),
+               "processed preview schedules the pending processed samples per channel")
+        expect(output.buffers[0].sampleRate == 48_000, "scheduled buffer keeps the source sample rate")
+
+        controller.switchSource(to: .original, history: history)
+        expect(output.buffers.last?.left == history.original.channel(0),
+               "original preview schedules the untouched Original samples")
+        expect(output.buffers.last?.left != output.buffers[0].left,
+               "Original and Processed buffers must differ after gain")
+
+        output.buffers.last?.complete()
+        expect(!controller.isPlaying && controller.positionFrame == 3,
+               "natural completion stops at the buffer end")
+        controller.play(.original, history: history)
+        expect(output.buffers.last?.left == history.original.channel(0),
+               "play at the end restarts from frame zero")
+    }
+
+    private static func testSwitchingSourceKeepsPositionAndIgnoresStaleCompletion() throws {
+        let samples = (0..<8).flatMap { [Float($0) / 10, -Float($0) / 10] }
+        var history = RestorationHistory(original: stereo(samples))
+        try history.preview(.gain(decibels: -6), using: scale)
+        let output = RecordingPreviewOutput()
+        let controller = RestorationPreviewController(output: output)
+
+        controller.play(.original, history: history)
+        output.elapsedTime = 3.0 / 48_000
+        controller.switchSource(to: .processed, history: history)
+        expect(controller.isPlaying && controller.source == .processed, "switching keeps playback running")
+        expect(output.buffers.count == 2 && output.buffers[1].left == Array(history.processedAudio.channel(0).dropFirst(3)),
+               "switching restarts the other buffer at the same frame")
+
+        output.buffers[0].complete()
+        expect(controller.isPlaying, "a stale completion must not stop newer playback")
+
+        output.elapsedTime = 2.0 / 48_000
+        controller.stop()
+        expect(!controller.isPlaying && controller.positionFrame == 5, "stop captures the rendered position")
+        controller.switchSource(to: .original, history: history)
+        expect(output.buffers.count == 2 && controller.source == .original,
+               "switching while stopped selects the source without scheduling audio")
+        controller.play(.original, history: history)
+        expect(output.buffers.last?.left == Array(history.original.channel(0).dropFirst(5)),
+               "play resumes from the stopped position")
+    }
+
+    private static func testPreviewOutputFailureStopsPlayback() throws {
+        let history = RestorationHistory(original: stereo([0.5, -0.5]))
+        let output = RecordingPreviewOutput()
+        output.startError = TestFailure.simulated
+        let controller = RestorationPreviewController(output: output)
+        controller.play(.processed, history: history)
+        expect(!controller.isPlaying && output.buffers.isEmpty && controller.errorMessage != nil,
+               "output start failure must not schedule audio and must surface an error")
+        output.startError = nil
+        controller.play(.processed, history: history)
+        expect(controller.isPlaying && controller.errorMessage == nil, "a successful retry clears the error")
+        output.onConfigurationChange?()
+        expect(!controller.isPlaying && controller.errorMessage != nil, "device changes stop preview")
+    }
+
+    // MARK: Loader
+
+    private static func testBoundedLoaderLeavesSourceBytesUnchanged() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AudioForgeRestorationTests-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try writeConstantWave(to: url, frames: 9_600, value: 16_384)
+        let before = try Data(contentsOf: url)
+
+        let audio = try RestorationAudio.loadBounded(from: url, maximumSeconds: 0.1)
+        expect(audio.frameCount == 4_800 && audio.channelCount == 1 && audio.sampleRate == 48_000,
+               "loader reads only the bounded duration")
+        expect(audio.samples.allSatisfy { abs($0 - 0.5) < 1e-6 }, "loader converts PCM to normalized float")
+        let after = try Data(contentsOf: url)
+        expect(after == before, "loading must leave every source byte unchanged")
+    }
+
+    // MARK: STFT through Bridge/Engine
+
+    private static func testSTFTSettingsValidation() throws {
+        let valid = RestorationSTFTSettings(fftSize: 2048, overlap: 4)
+        expect(valid?.fftSize == 2048 && valid?.overlap == 4, "2048-point FFT with 4x overlap is valid")
+        expect(RestorationSTFTSettings(fftSize: 16, overlap: 16) != nil, "minimum FFT with 16x overlap is valid")
+        expect(RestorationSTFTSettings(fftSize: 16_384, overlap: 8) != nil, "maximum FFT is valid")
+        for (fft, overlap) in [(1000, 4), (8, 4), (32_768, 4), (1024, 0), (1024, 2), (1024, 3), (1024, 32), (-1024, 4)] {
+            expect(RestorationSTFTSettings(fftSize: fft, overlap: overlap) == nil,
+                   "FFT \(fft) with overlap \(overlap) must be rejected")
+        }
+        expect(RestorationSTFTSettings(fftSize: 1024, overlap: 8)?.hopSize == 128, "hop is fftSize / overlap")
+        let operation = RestorationOperation.stft(valid!)
+        expect(operation.isValid && !operation.title.isEmpty, "STFT operation is valid and titled")
+        expect(RestorationOperation.gain(decibels: .nan).isValid == false, "invalid gain stays invalid")
+    }
+
+    private static func testSTFTIdentityThroughEngineIsNonDestructive() throws {
+        let original = synthesizedStereo(frames: 4_800)
+        var history = RestorationHistory(original: original)
+        let identity = RestorationOperation.stft(RestorationSTFTSettings(fftSize: 1024, overlap: 4)!)
+        let process = RestorationEngineProcessor.process
+
+        try history.preview(identity, using: process)
+        guard let candidate = history.pending?.audio else { fatalError("STFT preview must create a candidate") }
+        expect(candidate.hasSameFormat(as: original), "STFT keeps sample rate, channels and length")
+        expect(maxDifference(candidate, original) <= 2e-5, "STFT identity reconstructs within 2e-5")
+        expect(history.current == original && history.steps.isEmpty, "STFT preview leaves the approved state")
+
+        try history.approvePending()
+        let afterSTFT = history.current
+        try history.preview(.gain(decibels: -6), using: process)
+        try history.approvePending()
+        let afterGain = history.current
+        expect(history.steps == [identity, .gain(decibels: -6)], "STFT and Gain steps are ordered")
+
+        try history.undo(using: process)
+        expect(history.current == afterSTFT, "undo replays STFT from Original to the exact same samples")
+        try history.undo(using: process)
+        expect(history.current == original, "undo to Original restores the exact source samples")
+        try history.redo(using: process)
+        try history.redo(using: process)
+        expect(history.current == afterGain, "redo replays STFT then Gain exactly")
+        expect(history.original == original, "Original is never altered by STFT")
+    }
+
+    private static func testSTFTSpectrumHandlerReachesEngine() throws {
+        // Left: 375 Hz, right: 6 kHz. Removing bins above ~2 kHz must keep the
+        // left tone and silence the right one, proving the handler edits real bins.
+        let frames = 9_600
+        var samples = [Float](repeating: 0, count: frames * 2)
+        for frame in 0..<frames {
+            let t = Double(frame) / 48_000
+            samples[frame * 2] = Float(0.5 * sin(2 * .pi * 375 * t))
+            samples[frame * 2 + 1] = Float(0.3 * sin(2 * .pi * 6_000 * t))
+        }
+        let audio = RestorationAudio(sampleRate: 48_000, channelCount: 2, samples: samples)!
+        var calls = 0
+        let result = try RestorationEngineProcessor.processSTFT(
+            audio, settings: RestorationSTFTSettings(fftSize: 1024, overlap: 4)!
+        ) { frame in
+            calls += 1
+            expect(frame.real.count == 513 && frame.imaginary.count == 513, "handler sees N/2+1 bins")
+            expect((0..<2).contains(frame.channelIndex), "handler channel index is in range")
+            for bin in 43..<frame.real.count {
+                frame.real[bin] = 0
+                frame.imaginary[bin] = 0
+            }
+            return true
+        }
+        expect(calls > 0, "spectrum handler must run")
+        var leftResidual: Float = 0
+        var rightResidual: Float = 0
+        for frame in 1024..<(frames - 1024) {
+            leftResidual = max(leftResidual, abs(result.samples[frame * 2] - samples[frame * 2]))
+            rightResidual = max(rightResidual, abs(result.samples[frame * 2 + 1]))
+        }
+        expect(leftResidual <= 1e-3 && rightResidual <= 1e-3,
+               "low-pass handler keeps 375 Hz and removes 6 kHz (\(leftResidual), \(rightResidual))")
+        expect(audio.samples == samples, "spectral processing leaves its input unchanged")
+    }
+
+    private static func testEngineErrorsPropagateWithoutChangingHistory() throws {
+        let original = synthesizedStereo(frames: 2_048)
+        let settings = RestorationSTFTSettings(fftSize: 256, overlap: 4)!
+        do {
+            _ = try RestorationEngineProcessor.processSTFT(original, settings: settings) { _ in false }
+            fatalError("an aborting spectrum handler must throw")
+        } catch let error as RestorationEngineError {
+            expect(error.code == AudioForgeBridgeErrorCode.spectralOperationFailed.rawValue,
+                   "handler abort surfaces the Bridge spectral-failure code (got \(error.code))")
+            expect(!error.message.isEmpty, "engine errors carry a description")
+        }
+
+        var history = RestorationHistory(original: original)
+        try history.preview(.gain(decibels: -3), using: RestorationEngineProcessor.process)
+        let before = history
+        let aborting: RestorationProcessor = { audio, _ in
+            try RestorationEngineProcessor.processSTFT(audio, settings: settings) { _ in false }
+        }
+        do {
+            try history.preview(.stft(settings), using: aborting)
+            fatalError("a failing engine preview must throw")
+        } catch let RestorationHistoryError.engine(error) {
+            expect(error.code == AudioForgeBridgeErrorCode.spectralOperationFailed.rawValue,
+                   "history keeps the underlying engine error code")
+        }
+        expect(history == before, "a failed engine preview leaves history, pending and Original unchanged")
+    }
+
+    // MARK: Helpers
+
+    private static func synthesizedStereo(frames: Int) -> RestorationAudio {
+        var samples = [Float](repeating: 0, count: frames * 2)
+        var state: UInt32 = 0x2468ACE
+        for frame in 0..<frames {
+            let t = Double(frame) / 48_000
+            state = state &* 1_664_525 &+ 1_013_904_223
+            let noise = (Float(state >> 8) / 16_777_216 - 0.5) * 0.05
+            samples[frame * 2] = Float(0.4 * sin(2 * .pi * 220 * t)) + noise
+            samples[frame * 2 + 1] = Float(0.3 * sin(2 * .pi * 3_300 * t)) - noise
+        }
+        return RestorationAudio(sampleRate: 48_000, channelCount: 2, samples: samples)!
+    }
+
+    private static func maxDifference(_ a: RestorationAudio, _ b: RestorationAudio) -> Float {
+        zip(a.samples, b.samples).reduce(0) { max($0, abs($1.0 - $1.1)) }
+    }
+
+    private static let scale: RestorationProcessor = { audio, operation in
+        guard let gain = operation.linearGain else { throw TestFailure.simulated }
+        return RestorationAudio(sampleRate: audio.sampleRate, channelCount: audio.channelCount,
+                                samples: audio.samples.map { $0 * gain })!
+    }
+
+    private static func stereo(_ samples: [Float]) -> RestorationAudio {
+        RestorationAudio(sampleRate: 48_000, channelCount: 2, samples: samples)!
+    }
+
+    private static func writeConstantWave(to url: URL, frames: UInt32, value: Int16) throws {
+        let dataSize = frames * 2
+        var wave = Data()
+        wave.append(contentsOf: Array("RIFF".utf8))
+        wave.appendLE(dataSize + 36)
+        wave.append(contentsOf: Array("WAVEfmt ".utf8))
+        wave.appendLE(UInt32(16))
+        wave.appendLE(UInt16(1))
+        wave.appendLE(UInt16(1))
+        wave.appendLE(UInt32(48_000))
+        wave.appendLE(UInt32(96_000))
+        wave.appendLE(UInt16(2))
+        wave.appendLE(UInt16(16))
+        wave.append(contentsOf: Array("data".utf8))
+        wave.appendLE(dataSize)
+        for _ in 0..<frames { wave.appendLE(value) }
+        try wave.write(to: url)
+    }
+
+    private static func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
+        guard condition() else { fatalError(message) }
+    }
+
+    private static func expectThrows(
+        _ body: @autoclosure () throws -> Void,
+        _ expected: RestorationHistoryError,
+        _ message: String
+    ) {
+        do {
+            try body()
+            fatalError(message)
+        } catch let error as RestorationHistoryError {
+            guard error == expected else { fatalError("\(message) (got \(error))") }
+        } catch {
+            fatalError("\(message) (unexpected \(error))")
+        }
+    }
+}
+
+private enum TestFailure: Error { case simulated }
+
+private extension RestorationAudio {
+    func channel(_ index: Int) -> [Float] {
+        stride(from: index, to: samples.count, by: channelCount).map { samples[$0] }
+    }
+}
+
+@MainActor
+private final class RecordingPreviewOutput: RestorationPreviewOutput {
+    struct Scheduled {
+        let left: [Float]
+        let right: [Float]
+        let sampleRate: Double
+        let complete: @MainActor @Sendable () -> Void
+    }
+
+    var onConfigurationChange: (() -> Void)?
+    var elapsedTime: Double?
+    var startError: Error?
+    var buffers: [Scheduled] = []
+
+    func start() throws {
+        if let startError { throw startError }
+    }
+
+    func schedule(_ buffer: AVAudioPCMBuffer, completion: @escaping @MainActor @Sendable () -> Void) {
+        let frames = Int(buffer.frameLength)
+        let data = buffer.floatChannelData!
+        let channels = Int(buffer.format.channelCount)
+        let left = Array(UnsafeBufferPointer(start: data[0], count: frames))
+        let right = channels > 1 ? Array(UnsafeBufferPointer(start: data[1], count: frames)) : []
+        buffers.append(Scheduled(left: left, right: right, sampleRate: buffer.format.sampleRate, complete: completion))
+        elapsedTime = 0
+    }
+
+    func stop(shutdown: Bool) {
+        elapsedTime = nil
+    }
+}
+
+private extension Data {
+    mutating func appendLE<T: FixedWidthInteger>(_ value: T) {
+        var littleEndian = value.littleEndian
+        Swift.withUnsafeBytes(of: &littleEndian) { append(contentsOf: $0) }
+    }
+}

@@ -213,9 +213,11 @@ target_link_libraries(AudioForgeFLACDecoder PUBLIC m)
 
 add_library(AudioForgeEngine STATIC
     Engine/src/engine.cpp
+    Engine/src/stft.cpp
 )
 target_compile_features(AudioForgeEngine PUBLIC cxx_std_20)
 target_include_directories(AudioForgeEngine PUBLIC API)
+target_link_libraries(AudioForgeEngine PUBLIC "-framework Accelerate")
 
 add_library(AudioForgeDJLibrary STATIC
     DJLibrary/src/library.cpp
@@ -244,6 +246,10 @@ add_executable(AudioForge MACOSX_BUNDLE
     App/AudioForgeApp.swift
     App/PlaybackController.swift
     App/PlaybackTimeline.swift
+    App/RestorationEngineProcessor.swift
+    App/RestorationHistory.swift
+    App/RestorationPreview.swift
+    App/RestorationWorkspaceView.swift
     App/SourceCheckView.swift
     App/SourceCheckMediaFolderAuthorization.swift
     Assets/AppIcon.icns
@@ -386,6 +392,20 @@ if(BUILD_TESTING)
     target_compile_options(AudioForgePlaybackControllerTests PRIVATE -parse-as-library)
     add_test(NAME AudioForgePlaybackControllerTests COMMAND AudioForgePlaybackControllerTests)
 
+    add_executable(AudioForgeRestorationTests
+        App/RestorationEngineProcessor.swift
+        App/RestorationHistory.swift
+        App/RestorationPreview.swift
+        Tests/Restoration/restoration_test.swift
+    )
+    target_link_libraries(AudioForgeRestorationTests PRIVATE AudioForgeBridge "-framework AVFoundation")
+    target_compile_options(AudioForgeRestorationTests PRIVATE -parse-as-library)
+    set_target_properties(AudioForgeRestorationTests PROPERTIES
+        XCODE_ATTRIBUTE_SWIFT_OBJC_BRIDGING_HEADER "${CMAKE_SOURCE_DIR}/Tests/Restoration/Restoration-Bridging-Header.h"
+        XCODE_ATTRIBUTE_SWIFT_VERSION 5.0
+    )
+    add_test(NAME AudioForgeRestorationTests COMMAND AudioForgeRestorationTests)
+
     add_executable(AudioForgeDJLibraryTests
         Tests/DJLibrary/library_boundary_smoke_test.cpp
     )
@@ -403,6 +423,12 @@ if(BUILD_TESTING)
     )
     target_link_libraries(AudioForgeDSPTests PRIVATE AudioForgeEngine)
     add_test(NAME AudioForgeDSPTests COMMAND AudioForgeDSPTests)
+
+    add_executable(AudioForgeSTFTTests
+        Tests/DSP/stft_ola_test.cpp
+    )
+    target_link_libraries(AudioForgeSTFTTests PRIVATE AudioForgeEngine)
+    add_test(NAME AudioForgeSTFTTests COMMAND AudioForgeSTFTTests)
 
     add_executable(AudioForgeBridgeTests
         Tests/Bridge/bridge_smoke_test.mm

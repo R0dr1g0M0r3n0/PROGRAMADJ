@@ -1,6 +1,7 @@
 #import "AudioForgeBridge.h"
 
 #include "audioforge/engine.h"
+#include "audioforge/stft.h"
 
 #include <algorithm>
 #include <cmath>
@@ -220,6 +221,12 @@ NSErrorDomain const AudioForgeBridgeErrorDomain =
         case AudioForgeBridgeErrorCodeAnalysisFailed:
             description = @"Audio analysis failed or exceeds the supported work limit.";
             break;
+        case AudioForgeBridgeErrorCodeOutOfMemory:
+            description = @"The engine could not allocate memory for this request.";
+            break;
+        case AudioForgeBridgeErrorCodeSpectralOperationFailed:
+            description = @"The spectral operation aborted or produced non-finite values.";
+            break;
     }
     return [NSError errorWithDomain:AudioForgeBridgeErrorDomain
                                code:code
@@ -400,6 +407,130 @@ NSErrorDomain const AudioForgeBridgeErrorDomain =
         return nil;
     }
     return [result copy];
+}
+
++ (nullable NSData *)applyGainToSamples:(NSData *)interleavedSamples
+                             frameCount:(uint64_t)frameCount
+                           channelCount:(uint32_t)channelCount
+                             sampleRate:(uint32_t)sampleRate
+                                   gain:(float)gain
+                                  error:(NSError **)error {
+    if (error != nullptr) *error = nil;
+    if (interleavedSamples == nil || channelCount == 0 ||
+        frameCount > UINT64_MAX / channelCount ||
+        frameCount * channelCount > SIZE_MAX / sizeof(float) ||
+        interleavedSamples.length != static_cast<NSUInteger>(
+            frameCount * channelCount * sizeof(float))) {
+        if (error != nullptr) *error = [self errorForEngineErrorCode:
+            AudioForgeBridgeErrorCodeInvalidArgument];
+        return nil;
+    }
+
+    AudioForgeAudioBuffer source = AUDIOFORGE_AUDIO_BUFFER_INIT;
+    source.channel_count = channelCount;
+    source.sample_rate = sampleRate;
+    source.frame_count = frameCount;
+    source.samples = static_cast<const float *>(interleavedSamples.bytes);
+    NSMutableData *result = [NSMutableData dataWithLength:interleavedSamples.length];
+    if (result == nil) {
+        if (error != nullptr) *error = [self errorForEngineErrorCode:
+            AudioForgeBridgeErrorCodeInvalidArgument];
+        return nil;
+    }
+
+    AudioForgeAudioBufferOutput output = AUDIOFORGE_AUDIO_BUFFER_OUTPUT_INIT;
+    output.channel_count = channelCount;
+    output.sample_rate = sampleRate;
+    output.frame_capacity = frameCount;
+    output.samples = static_cast<float *>(result.mutableBytes);
+    const AudioForgeStatus status = audioforge_gain_apply(&source, gain, &output);
+    if (status != AUDIOFORGE_STATUS_OK || output.frame_count != frameCount) {
+        if (error != nullptr) *error = [self errorForEngineErrorCode:
+            AudioForgeBridgeErrorCodeInvalidArgument];
+        return nil;
+    }
+    return [result copy];
+}
+
+namespace {
+
+struct AudioForgeBridgeSpectrumContext {
+    __unsafe_unretained AudioForgeBridgeSpectrumBlock block;
+    bool invoked;
+};
+
+int32_t AudioForgeBridgeSpectrumTrampoline(float *real, float *imaginary,
+                                           uint32_t binCount, uint32_t channelIndex,
+                                           uint64_t frameIndex, void *context) {
+    auto *spectrum = static_cast<AudioForgeBridgeSpectrumContext *>(context);
+    spectrum->invoked = true;
+    return spectrum->block(real, imaginary, binCount, channelIndex, frameIndex) ? 0 : 1;
+}
+
+}  // namespace
+
++ (nullable NSData *)processSTFTSamples:(NSData *)interleavedSamples
+                             frameCount:(uint64_t)frameCount
+                           channelCount:(uint32_t)channelCount
+                             sampleRate:(uint32_t)sampleRate
+                                fftSize:(uint32_t)fftSize
+                                overlap:(uint32_t)overlap
+                          spectrumBlock:(AudioForgeBridgeSpectrumBlock)spectrumBlock
+                                  error:(NSError **)error {
+    if (error != nullptr) *error = nil;
+    if (interleavedSamples == nil || channelCount == 0 || overlap == 0 ||
+        fftSize % overlap != 0 ||
+        frameCount > UINT64_MAX / channelCount ||
+        frameCount * channelCount > SIZE_MAX / sizeof(float) ||
+        interleavedSamples.length != static_cast<NSUInteger>(
+            frameCount * channelCount * sizeof(float))) {
+        if (error != nullptr) *error = [self errorForEngineErrorCode:
+            AudioForgeBridgeErrorCodeInvalidArgument];
+        return nil;
+    }
+
+    AudioForgeAudioBuffer source = AUDIOFORGE_AUDIO_BUFFER_INIT;
+    source.channel_count = channelCount;
+    source.sample_rate = sampleRate;
+    source.frame_count = frameCount;
+    source.samples = static_cast<const float *>(interleavedSamples.bytes);
+    NSMutableData *result = [NSMutableData dataWithLength:interleavedSamples.length];
+    if (result == nil) {
+        if (error != nullptr) *error = [self errorForEngineErrorCode:
+            AudioForgeBridgeErrorCodeOutOfMemory];
+        return nil;
+    }
+
+    AudioForgeAudioBufferOutput output = AUDIOFORGE_AUDIO_BUFFER_OUTPUT_INIT;
+    output.channel_count = channelCount;
+    output.sample_rate = sampleRate;
+    output.frame_capacity = frameCount;
+    output.samples = static_cast<float *>(result.mutableBytes);
+
+    AudioForgeBridgeSpectrumContext spectrum{spectrumBlock, false};
+    AudioForgeSTFTRequest request = AUDIOFORGE_STFT_REQUEST_INIT;
+    request.input = &source;
+    request.output = &output;
+    request.fft_size = fftSize;
+    request.hop_size = fftSize / overlap;
+    if (spectrumBlock != nil) {
+        request.spectrum_callback = AudioForgeBridgeSpectrumTrampoline;
+        request.callback_context = &spectrum;
+    }
+    const AudioForgeStatus status = audioforge_stft_process(&request);
+    if (status == AUDIOFORGE_STATUS_OK && output.frame_count == frameCount) {
+        return [result copy];
+    }
+    AudioForgeBridgeErrorCode code = AudioForgeBridgeErrorCodeInvalidArgument;
+    if (status == AUDIOFORGE_STATUS_OUT_OF_MEMORY) {
+        code = AudioForgeBridgeErrorCodeOutOfMemory;
+    } else if (spectrum.invoked) {
+        // Parameters and input are validated before the first callback, so a
+        // failure after it can only come from the spectral operation.
+        code = AudioForgeBridgeErrorCodeSpectralOperationFailed;
+    }
+    if (error != nullptr) *error = [self errorForEngineErrorCode:code];
+    return nil;
 }
 
 @end
