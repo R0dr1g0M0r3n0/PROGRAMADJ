@@ -38,6 +38,19 @@ class RestorationWorkspaceWiringTests(unittest.TestCase):
         self.assertIn(r"\(error.message)", handler[1])
         self.assertIn(r"\(error.code)", handler[1])
 
+    def test_web_import_picker_is_native_and_scoped(self):
+        app = WORKSPACE.parent
+        host = (app / "RestorationWebHost.swift").read_text()
+        session = (app / "RestorationWebSession.swift").read_text()
+        self.assertIn("NSOpenPanel()", host)
+        self.assertIn("beginSheetModal", host)
+        self.assertIn("importSelected", host)
+        self.assertIn("Task.detached", session)
+        self.assertIn("RestorationAudio.loadBounded", session)
+        loader = (app / "RestorationPreview.swift").read_text()
+        self.assertIn("startAccessingSecurityScopedResource", loader)
+        self.assertIn("stopAccessingSecurityScopedResource", loader)
+
 
 if __name__ == "__main__":
     unittest.main()

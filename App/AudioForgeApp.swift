@@ -61,7 +61,7 @@ struct AudioForgeApp: App {
     var body: some Scene {
         WindowGroup("Cross Music Editor") {
             AnalysisWorkbench(sourceCheckStateOwner: sourceCheckStateOwner)
-                .frame(minWidth: 820, minHeight: 620)
+                .frame(minWidth: 1280, minHeight: 820)
         }
     }
 }
@@ -78,7 +78,7 @@ private struct AnalysisWorkbench: View {
     @StateObject private var playback = PlaybackController()
     @ObservedObject private var sourceCheckStateOwner: SourceCheckStateOwner
     @State private var navigation = AnalysisWorkbenchNavigationState()
-    @State private var workspace: CrossMusicWorkspace = .sourceCheck
+    @State private var workspace: CrossMusicWorkspace = .restoration
     @State private var presentation: AnalysisPresentation?
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -110,7 +110,7 @@ private struct AnalysisWorkbench: View {
                     SourceCheckView(stateOwner: sourceCheckStateOwner)
                 }
             case .restoration:
-                RestorationWorkspaceView()
+                RestorationWebHost(workspace: $workspace)
             }
         }
         .background(Color(red: 0.055, green: 0.071, blue: 0.09))
@@ -222,11 +222,14 @@ private struct AnalysisWorkbench: View {
                     .foregroundStyle(.white.opacity(0.66))
                     .lineLimit(1)
             }
-            Picker("Workspace", selection: $workspace) {
-                ForEach(CrossMusicWorkspace.allCases) { Text($0.label).tag($0) }
+            HStack(spacing: 4) {
+                ForEach(CrossMusicWorkspace.allCases) { option in
+                    workspaceButton(for: option)
+                }
             }
-            .pickerStyle(.segmented)
-            .fixedSize()
+            .padding(3)
+            .background(Color.black.opacity(0.26), in: RoundedRectangle(cornerRadius: 7))
+            .accessibilityElement(children: .contain)
             .accessibilityLabel("Workspace")
             Spacer()
             if workspace == .sourceCheck {
@@ -254,6 +257,32 @@ private struct AnalysisWorkbench: View {
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 16)
+    }
+
+    private func workspaceButton(for option: CrossMusicWorkspace) -> some View {
+        let isSelected = workspace == option
+
+        return Button {
+            workspace = option
+        } label: {
+            Text(option.label)
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(isSelected ? Color.cyan : Color.white.opacity(0.68))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(isSelected ? Color.cyan.opacity(0.12) : Color.white.opacity(0.06))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5)
+                        .stroke(isSelected ? Color.cyan : Color.white.opacity(0.12), lineWidth: isSelected ? 1.5 : 1)
+                )
+                .shadow(color: isSelected ? Color.cyan.opacity(0.45) : .clear, radius: 4)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(option.label)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func analysisContent(_ data: AnalysisPresentation) -> some View {

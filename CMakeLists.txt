@@ -250,6 +250,8 @@ add_executable(AudioForge MACOSX_BUNDLE
     App/RestorationEngineProcessor.swift
     App/RestorationHistory.swift
     App/RestorationPreview.swift
+    App/RestorationWebHost.swift
+    App/RestorationWebSession.swift
     App/RestorationWorkspaceView.swift
     App/SourceCheckView.swift
     App/SourceCheckMediaFolderAuthorization.swift
@@ -260,7 +262,20 @@ add_executable(AudioForge MACOSX_BUNDLE
     AgentControl/AgentControlLaunchConfiguration.swift
     AgentControl/AgentControlPeerIdentity.mm
 )
-target_link_libraries(AudioForge PRIVATE AudioForgeBridge AudioForgeFLACDecoder "-framework Security")
+set(RESTORATION_WEB_ASSETS
+    App/RestorationWeb/index.html
+    App/RestorationWeb/studio.css
+    App/RestorationWeb/bridge.js
+    App/RestorationWeb/restoration.js
+    App/RestorationWeb/react.production.min.js
+    App/RestorationWeb/react-dom.production.min.js
+    App/RestorationWeb/REACT-LICENSE.txt
+)
+target_sources(AudioForge PRIVATE ${RESTORATION_WEB_ASSETS})
+set_source_files_properties(${RESTORATION_WEB_ASSETS}
+    PROPERTIES MACOSX_PACKAGE_LOCATION Resources/RestorationWeb
+)
+target_link_libraries(AudioForge PRIVATE AudioForgeBridge AudioForgeFLACDecoder "-framework Security" "-framework WebKit")
 set_source_files_properties(AgentControl/AgentControlPeerIdentity.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 set_target_properties(AudioForge PROPERTIES
     OUTPUT_NAME "Cross Music Editor"
@@ -277,6 +292,10 @@ add_custom_command(TARGET AudioForge POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_SOURCE_DIR}/Assets/AppIcon.icns"
         "$<TARGET_BUNDLE_DIR:AudioForge>/Contents/Resources/AppIcon.icns"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_DIR:AudioForge>/Contents/Resources/RestorationWeb"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_SOURCE_DIR}/App/RestorationWeb"
+        "$<TARGET_BUNDLE_DIR:AudioForge>/Contents/Resources/RestorationWeb"
 )
 
 add_executable(AudioForgeAgentControlLaunchAgent MACOSX_BUNDLE
@@ -397,6 +416,7 @@ if(BUILD_TESTING)
         App/RestorationEngineProcessor.swift
         App/RestorationHistory.swift
         App/RestorationPreview.swift
+        App/RestorationWebSession.swift
         Tests/Restoration/restoration_test.swift
     )
     target_link_libraries(AudioForgeRestorationTests PRIVATE AudioForgeBridge "-framework AVFoundation")

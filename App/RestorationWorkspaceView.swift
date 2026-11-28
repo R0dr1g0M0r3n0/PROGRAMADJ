@@ -35,6 +35,7 @@ struct RestorationWorkspaceView: View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 16) {
                 sourceSummary
+                spectralEditor
                 Spacer()
                 transport
             }
@@ -54,6 +55,9 @@ struct RestorationWorkspaceView: View {
             }
         }
         .task {
+            if history == nil {
+                loadDemo()
+            }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(40))
                 preview.refreshPosition()
@@ -61,6 +65,33 @@ struct RestorationWorkspaceView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Workspace Restoration")
+    }
+
+    private var spectralEditor: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("SPECTRAL EDITOR")
+                    .font(.system(size: 10, weight: .bold))
+                    .tracking(1.2)
+                    .foregroundStyle(.white.opacity(0.58))
+                Spacer()
+                Text(history == nil ? "NO SOURCE" : "ORIGINAL / PROCESSED")
+                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.cyan.opacity(0.8))
+            }
+            WaveformStrip(audio: history?.processedAudio)
+                .frame(minHeight: 220, maxHeight: 300)
+                .background(Color.black.opacity(0.38), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.1)))
+                .accessibilityLabel("Waveform del audio procesado")
+            HStack {
+                Text("0:00")
+                Spacer()
+                Text(history.map { timeLabel(Double($0.original.frameCount) / $0.original.sampleRate) } ?? "0:00")
+            }
+            .font(.system(size: 10, design: .monospaced))
+            .foregroundStyle(.white.opacity(0.48))
+        }
     }
 
     private var sourceSummary: some View {
@@ -247,6 +278,26 @@ struct RestorationWorkspaceView: View {
         }
     }
 
+    private func loadDemo() {
+        let sampleRate = 48_000.0
+        let frameCount = 96_000
+        var samples: [Float] = []
+        samples.reserveCapacity(frameCount * 2)
+        for frame in 0..<frameCount {
+            let time = Double(frame) / sampleRate
+            let fade = min(1, Double(min(frame, frameCount - 1 - frame)) / 480)
+            let low = sin(2 * Double.pi * 375 * time)
+            let high = sin(2 * Double.pi * 6_000 * time)
+            samples.append(Float(fade * (0.18 * low + 0.10 * high)))
+            samples.append(Float(fade * (0.13 * low - 0.14 * high)))
+        }
+        guard let audio = RestorationAudio(sampleRate: sampleRate, channelCount: 2, samples: samples) else { return }
+        history = RestorationHistory(original: audio)
+        sourceName = "Restoration Demo · STFT native"
+        originalPeak = peakLabel(audio)
+        processedPeak = originalPeak
+    }
+
     private func mutateHistory(_ body: (inout RestorationHistory) throws -> Void) {
         guard var candidate = history else { return }
         let wasPlaying = preview.isPlaying
@@ -296,5 +347,73 @@ struct RestorationWorkspaceView: View {
     private func timeLabel(_ seconds: Double) -> String {
         let minutes = Int(seconds) / 60
         return String(format: "%d:%06.3f", minutes, seconds - Double(minutes * 60))
+    }
+}
+
+private struct WaveformStrip: View {
+    let audio: RestorationAudio?
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                Canvas { context, size in
+                    let midY = size.height / 2
+                    var grid = Path()
+                    for division in 0...10 {
+                        let x = size.width * CGFloat(division) / 10
+                        grid.move(to: CGPoint(x: x, y: 0))
+                        grid.addLine(to: CGPoint(x: x, y: size.height))
+                    }
+                    grid.move(to: CGPoint(x: 0, y: midY))
+                    grid.addLine(to: CGPoint(x: size.width, y: midY))
+                    context.stroke(grid, with: .color(.white.opacity(0.08)), lineWidth: 1)
+
+                    guard let audio else { return }
+                    let columns = max(1, Int(size.width.rounded()))
+                    let framesPerColumn = max(1, audio.frameCount / columns)
+                    var waveform = Path()
+                    for column in 0..<columns {
+                        let start = column * framesPerColumn
+                        let end = min(audio.frameCount, start + framesPerColumn)
+                        guard start < end else { continue }
+                        var peak: Float = 0
+                        for frame in start..<end {
+                            let offset = frame * audio.channelCount
+                            for channel in 0..<audio.channelCount {
+                                peak = max(peak, abs(audio.samples[offset + channel]))
+                            }
+                        }
+                        let x = size.width * CGFloat(column) / CGFloat(max(1, columns - 1))
+                        let height = min(1, CGFloat(peak)) * (size.height * 0.44)
+                        if column == 0 { waveform.move(to: CGPoint(x: x, y: midY - height)) }
+                        else { waveform.addLine(to: CGPoint(x: x, y: midY - height)) }
+                    }
+                    for column in stride(from: columns - 1, through: 0, by: -1) {
+                        let start = column * framesPerColumn
+                        let end = min(audio.frameCount, start + framesPerColumn)
+                        guard start < end else { continue }
+                        var peak: Float = 0
+                        for frame in start..<end {
+                            let offset = frame * audio.channelCount
+                            for channel in 0..<audio.channelCount {
+                                peak = max(peak, abs(audio.samples[offset + channel]))
+                            }
+                        }
+                        let x = size.width * CGFloat(column) / CGFloat(max(1, columns - 1))
+                        let height = min(1, CGFloat(peak)) * (size.height * 0.44)
+                        waveform.addLine(to: CGPoint(x: x, y: midY + height))
+                    }
+                    context.fill(waveform, with: .color(.cyan.opacity(0.34)))
+                    context.stroke(waveform, with: .color(.cyan.opacity(0.95)), lineWidth: 1)
+                }
+                if audio == nil {
+                    Text("NO AUDIO SOURCE")
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.42))
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+        }
     }
 }

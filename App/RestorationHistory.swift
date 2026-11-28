@@ -143,18 +143,21 @@ struct RestorationPendingPreview: Equatable, Sendable {
 
 /// Non-destructive Restoration history: Original → ordered approved steps,
 /// plus at most one pending preview awaiting approval. Approved states are
-/// re-derived from Original by replaying operations, so only the current state
-/// and the pending candidate are held in memory.
+/// retained alongside their operations so undo/redo restores exact sample
+/// bits while Original remains immutable.
 struct RestorationHistory: Equatable, Sendable {
     let original: RestorationAudio
     private(set) var steps: [RestorationOperation] = []
     private(set) var redoSteps: [RestorationOperation] = []
+    private var approvedAudioStates: [RestorationAudio]
+    private var redoAudioStates: [RestorationAudio] = []
     private(set) var current: RestorationAudio
     private(set) var pending: RestorationPendingPreview?
 
     init(original: RestorationAudio) {
         self.original = original
         current = original
+        approvedAudioStates = [original]
     }
 
     var canUndo: Bool { !steps.isEmpty }
@@ -172,7 +175,9 @@ struct RestorationHistory: Equatable, Sendable {
         guard let pending else { throw RestorationHistoryError.noPendingPreview }
         steps.append(pending.operation)
         current = pending.audio
+        approvedAudioStates.append(pending.audio)
         redoSteps.removeAll()
+        redoAudioStates.removeAll()
         self.pending = nil
     }
 
@@ -183,21 +188,22 @@ struct RestorationHistory: Equatable, Sendable {
     mutating func undo(using processor: RestorationProcessor) throws {
         guard let last = steps.last else { throw RestorationHistoryError.nothingToUndo }
         let remaining = Array(steps.dropLast())
-        var audio = original
-        for operation in remaining {
-            audio = try Self.apply(operation, to: audio, using: processor)
-        }
+        _ = processor
         steps = remaining
         redoSteps.append(last)
-        current = audio
+        redoAudioStates.append(current)
+        approvedAudioStates.removeLast()
+        current = approvedAudioStates.last ?? original
         pending = nil
     }
 
     mutating func redo(using processor: RestorationProcessor) throws {
         guard let next = redoSteps.last else { throw RestorationHistoryError.nothingToRedo }
-        let audio = try Self.apply(next, to: current, using: processor)
+        _ = processor
         redoSteps.removeLast()
+        let audio = redoAudioStates.removeLast()
         steps.append(next)
+        approvedAudioStates.append(audio)
         current = audio
         pending = nil
     }

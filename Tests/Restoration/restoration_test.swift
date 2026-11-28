@@ -4,7 +4,7 @@ import Foundation
 @main
 @MainActor
 enum RestorationTests {
-    static func main() throws {
+    static func main() async throws {
         try testAudioValidation()
         try testGainOperationValidation()
         try testPreviewApproveDiscardKeepsOriginal()
@@ -23,6 +23,10 @@ enum RestorationTests {
         try testLowPassReplayThroughEngine()
         try testLowPassPreviewKeepsOriginalAvailableForAB()
         try testLowPassErrorLeavesHistoryUnchanged()
+        try testWebDemoCommandsUseNativeHistory()
+        try testWebSpectrogramSerializesNativeBins()
+        try await testWebNativeImport()
+        try testChannelWaveforms()
         print("RestorationTests passed")
     }
 
@@ -485,6 +489,166 @@ enum RestorationTests {
 
     private static func sameSampleBits(_ a: RestorationAudio, _ b: RestorationAudio) -> Bool {
         a.hasSameFormat(as: b) && a.samples.map(\.bitPattern) == b.samples.map(\.bitPattern)
+    }
+
+    private static func testWebDemoCommandsUseNativeHistory() throws {
+        let output = RecordingPreviewOutput()
+        let session = RestorationWebSession(preview: RestorationPreviewController(output: output))
+        let original = session.history.original
+
+        func send(_ json: String) throws -> RestorationWebSnapshot {
+            let request = try RestorationWebRequest.decode(json)
+            let snapshot = session.apply(request)
+            return try JSONDecoder().decode(RestorationWebSnapshot.self, from: JSONEncoder().encode(snapshot))
+        }
+
+        for invalid in [
+            #"{"version":2,"action":"state"}"#,
+            #"{"version":1,"action":"openFile"}"#,
+            #"{"version":1,"action":"previewLowPass","cutoffHz":0,"fftSize":1024,"overlap":4}"#,
+            #"{"version":1,"action":"state","source":"original"}"#,
+        ] {
+            do {
+                _ = try RestorationWebRequest.decode(invalid)
+                fatalError("invalid web commands must fail at the seam")
+            } catch {}
+        }
+
+        let preview = try send(#"{"version":1,"action":"previewLowPass","cutoffHz":2000,"fftSize":1024,"overlap":4}"#)
+        expect(preview.pending != nil && preview.steps.isEmpty && preview.error == nil,
+               "low-pass preview must create a real native pending step")
+        let filtered = session.history.processedAudio
+        expect(!sameSampleBits(filtered, original), "the synthetic input must exercise spectral processing")
+        let approve = try send(#"{"version":1,"action":"approve"}"#)
+        expect(approve.steps.first == preview.pending && approve.pending == nil,
+               "the approved serialized settings match the pending settings")
+
+        _ = try send(#"{"version":1,"action":"undo"}"#)
+        expect(sameSampleBits(session.history.current, original), "undo restores Original bit-identically")
+        _ = try send(#"{"version":1,"action":"redo"}"#)
+        expect(sameSampleBits(session.history.current, filtered), "redo replays the filter bit-identically")
+        let failed = try send(#"{"version":1,"action":"previewLowPass","cutoffHz":24000,"fftSize":1024,"overlap":4}"#)
+        expect(failed.error?.engineCode == AudioForgeBridgeErrorCode.invalidArgument.rawValue &&
+               failed.steps == approve.steps && failed.pending == nil,
+               "the bridge returns the engine error and preserves the approved history")
+        _ = try send(#"{"version":1,"action":"setSource","source":"original"}"#)
+        _ = try send(#"{"version":1,"action":"play"}"#)
+        expect(output.buffers.last?.right == original.channel(1) && sameSampleBits(session.history.original, original),
+               "web playback uses the native Original buffer")
+    }
+
+    private static func testWebSpectrogramSerializesNativeBins() throws {
+        let session = RestorationWebSession(preview: RestorationPreviewController(output: RecordingPreviewOutput()))
+        let original = session.history.original
+        let initial = session.apply(.state)
+        expect(initial.spectrum == nil, "transport polling never includes spectrum bytes")
+        let response = session.apply(try RestorationWebRequest.decode(#"{"version":1,"action":"spectrum"}"#))
+        let decoded = try JSONDecoder().decode(RestorationWebSnapshot.self, from: JSONEncoder().encode(response))
+        guard let spectrum = decoded.spectrum else { fatalError("missing STFT payload") }
+        let bins = spectrum.fftSize / 2 + 1
+        let settings = RestorationSTFTSettings(fftSize: spectrum.fftSize, overlap: spectrum.fftSize / spectrum.hopSize)!
+        var frames = Array(repeating: 0, count: original.channelCount)
+        _ = try RestorationEngineProcessor.processSTFT(original, settings: settings) { frame in
+            let channel = frame.channelIndex
+            expect(frame.frameIndex == UInt64(frames[channel]), "frame order must match the native callback")
+            let start = frames[channel] * bins * 8
+            let bytes = spectrum.channels[channel]
+            for bin in 0..<bins {
+                let real = Array(bytes[(start + bin * 8)..<(start + bin * 8 + 4)])
+                let imaginary = Array(bytes[(start + bin * 8 + 4)..<(start + bin * 8 + 8)])
+                var expectedReal = frame.real[bin].bitPattern.littleEndian
+                var expectedImaginary = frame.imaginary[bin].bitPattern.littleEndian
+                expect(real == withUnsafeBytes(of: &expectedReal) { Array($0) } &&
+                       imaginary == withUnsafeBytes(of: &expectedImaginary) { Array($0) },
+                       "the bridge preserves every real and imaginary component exactly")
+            }
+            frames[channel] += 1
+            return true
+        }
+        expect(frames == Array(repeating: spectrum.frameCount, count: original.channelCount) &&
+               spectrum.channels.allSatisfy { $0.count == spectrum.frameCount * bins * 8 },
+               "all frames and channels arrive without cropping")
+        expect(spectrum.sourceFrameCount == original.frameCount && spectrum.sampleRate == original.sampleRate &&
+               spectrum.firstFrameStart == spectrum.hopSize - spectrum.fftSize,
+               "frame geometry describes the native window padding and audio")
+        expect(!spectrum.waveform.isEmpty && spectrum.waveform.contains { $0 > 0 },
+               "the waveform envelope comes from non-zero native audio samples")
+
+        let request = try RestorationWebRequest.decode(
+            #"{"version":1,"action":"previewLowPass","cutoffHz":2000,"fftSize":1024,"overlap":4}"#
+        )
+        let pending = session.apply(request)
+        expect(pending.spectrumRevision != decoded.spectrumRevision && pending.spectrum == nil,
+               "an audio edit invalidates the view without attaching spectral bytes")
+        let processed = session.apply(.spectrum)
+        expect(processed.spectrum?.channels != spectrum.channels, "Processed shows the filtered input")
+        let selected = session.apply(.setSource(.original))
+        expect(selected.spectrumRevision != processed.spectrumRevision &&
+               session.apply(.spectrum).spectrum?.channels == spectrum.channels &&
+               sameSampleBits(session.history.original, original),
+               "returning to Original restores the exact spectral data without changing audio")
+    }
+
+    private static func testWebNativeImport() async throws {
+        let session = RestorationWebSession(preview: RestorationPreviewController(output: RecordingPreviewOutput()))
+        let original = session.history.original
+        let initial = session.apply(.state)
+        let cancelled = await session.importSelected(nil)
+        expect(cancelled.spectrumRevision == initial.spectrumRevision && sameSampleBits(original, session.history.original),
+               "cancel must leave session unchanged")
+        for json in [#"{"version":1,"action":"importAudio","path":"/forbidden"}"#,
+                     #"{"version":1,"action":"importAudio","url":"file:///forbidden"}"#] {
+            do { _ = try RestorationWebRequest.decode(json); fatalError("web paths must be rejected") } catch {}
+        }
+        _ = try RestorationWebRequest.decode(#"{"version":1,"action":"importAudio"}"#)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("synthetic.wav")
+        try writeConstantWave(to: url, frames: 48_000 * 61, value: 8192)
+        let before = try Data(contentsOf: url)
+        let failure = await session.importSelected(directory.appendingPathComponent("missing.wav"))
+        expect(failure.error != nil && sameSampleBits(original, session.history.original) &&
+               failure.spectrumRevision == initial.spectrumRevision, "failed load preserves Original and revision")
+        let settings = RestorationLowPassSettings(framing: RestorationSTFTSettings(fftSize: 1024, overlap: 4)!, cutoffHz: 2000)!
+        _ = session.apply(.previewLowPass(settings)); _ = session.apply(.approve)
+        let imported = await session.importSelected(url)
+        expect(imported.error == nil && imported.fileName == "synthetic.wav" && imported.fileFormat == "WAV",
+               "native basename and format are reported")
+        expect(imported.durationSeconds == 60 && imported.importLimitSeconds == 60 && imported.sourceDurationSeconds == 61,
+               "first sixty seconds are explicitly disclosed, not the whole file")
+        expect(imported.steps.isEmpty && imported.pending == nil && !imported.canUndo && !imported.canRedo &&
+               imported.source == .original && !imported.isPlaying && imported.spectrumRevision > initial.spectrumRevision,
+               "successful import resets history, playback, source and spectrum")
+        let after = try Data(contentsOf: url)
+        expect(before == after, "native import never changes source bytes")
+        let stable = session.history.original
+        _ = await session.importSelected(nil)
+        _ = await session.importSelected(directory.appendingPathComponent("missing.flac"))
+        expect(sameSampleBits(stable, session.history.original), "cancel and failure preserve imported Original")
+
+        // Use the locally installed FLAC encoder, never personal media or downloads.
+        let flac = directory.appendingPathComponent("synthetic.flac")
+        let encoder = Process()
+        encoder.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        encoder.arguments = ["flac", "--silent", "--force", "-o", flac.path, url.path]
+        try encoder.run(); encoder.waitUntilExit()
+        expect(encoder.terminationStatus == 0, "local FLAC fixture encoding must succeed")
+        let flacBefore = try Data(contentsOf: flac)
+        let flacState = await session.importSelected(flac)
+        expect(flacState.error == nil && flacState.fileFormat == "FLAC" && flacState.durationSeconds == 60 &&
+               sameSampleBits(stable, session.history.original), "existing native loader decodes bounded FLAC exactly")
+        let flacAfter = try Data(contentsOf: flac)
+        expect(flacBefore == flacAfter, "FLAC import is read-only")
+    }
+
+    private static func testChannelWaveforms() throws {
+        let audio = RestorationAudio(sampleRate: 48_000, channelCount: 2,
+                                     samples: Array(repeating: [Float(0.5), Float(-0.125)], count: 1024).flatMap { $0 })!
+        let spectrum = try RestorationWebSpectrum.capture(audio)
+        expect(spectrum.channelWaveforms.count == 2 && spectrum.channelWaveforms[0].allSatisfy { $0 == 0.5 } &&
+               spectrum.channelWaveforms[1].allSatisfy { $0 == 0.125 }, "envelopes use actual independent channel amplitudes")
+        expect(spectrum.channelWaveforms.allSatisfy { $0.count == spectrum.waveform.count }, "all envelopes share geometry")
     }
 
     // MARK: Helpers
